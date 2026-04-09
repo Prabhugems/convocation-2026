@@ -19,6 +19,9 @@ import {
   Search,
   Lock,
   Pencil,
+  Volume2,
+  VolumeX,
+  Timer,
 } from 'lucide-react';
 import UniversalScanner, { SearchInputType, extractTicketFromUrl } from '@/components/UniversalScanner';
 import { isWd01Format, convertWd01ToUhfEpc } from '@/types/rfid';
@@ -33,6 +36,80 @@ function displayEpc(epc: string): string {
     return upper.slice(0, 24);
   }
   return upper;
+}
+
+// ─── Audio Feedback ──────────────────────────────────────────────────────────
+// Web Audio API beeps — no external files needed
+
+function playBeep(type: 'success' | 'error' | 'warning') {
+  try {
+    const ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (type === 'success') {
+      // Rising two-tone beep
+      osc.frequency.setValueAtTime(600, ctx.currentTime);
+      osc.frequency.setValueAtTime(900, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.25);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.25);
+    } else if (type === 'error') {
+      // Low buzzer
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(200, ctx.currentTime);
+      gain.gain.setValueAtTime(0.25, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.4);
+    } else {
+      // Warning — two short beeps
+      osc.frequency.setValueAtTime(440, ctx.currentTime);
+      gain.gain.setValueAtTime(0.25, ctx.currentTime);
+      gain.gain.setValueAtTime(0, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.25, ctx.currentTime + 0.15);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+      osc.start(ctx.currentTime);
+      osc.stop(ctx.currentTime + 0.3);
+    }
+  } catch {
+    // Audio not available — silently ignore
+  }
+}
+
+// ─── Fetch with timeout ──────────────────────────────────────────────────────
+
+function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 15000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+// ─── Session counter persistence ─────────────────────────────────────────────
+
+const SESSION_COUNT_KEY = 'rfid_session_count';
+const SESSION_DATE_KEY = 'rfid_session_date';
+
+function getPersistedSessionCount(): number {
+  if (typeof window === 'undefined') return 0;
+  const savedDate = localStorage.getItem(SESSION_DATE_KEY);
+  const today = new Date().toDateString();
+  if (savedDate !== today) {
+    // New day — reset counter
+    localStorage.setItem(SESSION_DATE_KEY, today);
+    localStorage.setItem(SESSION_COUNT_KEY, '0');
+    return 0;
+  }
+  return parseInt(localStorage.getItem(SESSION_COUNT_KEY) || '0', 10);
+}
+
+function persistSessionCount(count: number) {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(SESSION_COUNT_KEY, String(count));
+  localStorage.setItem(SESSION_DATE_KEY, new Date().toDateString());
 }
 
 interface EncodedTag {
@@ -56,6 +133,7 @@ export default function RfidEncodePage() {
     }
     return '';
   });
+  const [encodedByLocked, setEncodedByLocked] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -69,10 +147,22 @@ export default function RfidEncodePage() {
     boxLabel?: string;
   } | null>(null);
 
+  // Session counter — persists across page refreshes
+  const [sessionCount, setSessionCount] = useState(() => getPersistedSessionCount());
+
+  // Audio feedback toggle
+  const [audioEnabled, setAudioEnabled] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('rfid_audio') !== 'off';
+    }
+    return true;
+  });
+
   // QR Scanner
   const [showScanner, setShowScanner] = useState(false);
   const [scanLoading, setScanLoading] = useState(false);
   const [lookupName, setLookupName] = useState<string | null>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
 
   // Box contents management
   const [boxItemEpcs, setBoxItemEpcs] = useState<string[]>([]);
@@ -87,14 +177,37 @@ export default function RfidEncodePage() {
   const convocationInputRef = useRef<HTMLInputElement>(null);
 
   // Cooldown: block EPC reads for 1.5s after convocation is verified
-  // This prevents nearby RFID tags from being auto-linked immediately
   const epcBlockedUntilRef = useRef<number>(0);
+  const [cooldownActive, setCooldownActive] = useState(false);
 
   // Track keyboard input speed to detect reader vs manual typing
   const keyTimestamps = useRef<number[]>([]);
 
+  // Auto-dismiss success message after 4s
+  const successTimerRef = useRef<NodeJS.Timeout | null>(null);
+  useEffect(() => {
+    if (successMessage) {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+      successTimerRef.current = setTimeout(() => {
+        setSuccessMessage(null);
+      }, 4000);
+    }
+    return () => {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    };
+  }, [successMessage]);
+
+  // Audio toggle persistence
+  useEffect(() => {
+    localStorage.setItem('rfid_audio', audioEnabled ? 'on' : 'off');
+  }, [audioEnabled]);
+
+  // Play audio helper — respects toggle
+  const beep = useCallback((type: 'success' | 'error' | 'warning') => {
+    if (audioEnabled) playBeep(type);
+  }, [audioEnabled]);
+
   // Global USB QR scanner listener — captures Tito URLs from handheld scanner
-  // Works regardless of which input is focused
   const qrBufferRef = useRef('');
   const qrLastKeyRef = useRef(0);
   const qrBufferTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -113,7 +226,6 @@ export default function RfidEncodePage() {
             qrBufferRef.current = '';
           }, 300);
         } else {
-          // Too slow — manual typing, reset buffer
           qrBufferRef.current = e.key;
           qrLastKeyRef.current = now;
         }
@@ -126,7 +238,6 @@ export default function RfidEncodePage() {
         qrBufferRef.current = '';
         if (qrBufferTimeoutRef.current) clearTimeout(qrBufferTimeoutRef.current);
 
-        // Only intercept if it looks like a Tito URL or ticket slug
         const isTitoUrl = /ti[._]to/i.test(scanned) || /^ti_/i.test(scanned);
         const isConvNumber = /^\d{2,3}[a-zA-Z]{2,4}\d{3,5}$/i.test(scanned);
 
@@ -135,10 +246,8 @@ export default function RfidEncodePage() {
           e.stopPropagation();
           console.log('[Encode] USB QR scanner captured:', scanned);
 
-          // Clear any focused input that received the scanner chars
           const active = document.activeElement;
           if (active instanceof HTMLInputElement) {
-            // If it typed into convocation input, clear it — we'll set it properly
             if (active === convocationInputRef.current) {
               setConvocationNumber('');
             }
@@ -153,7 +262,7 @@ export default function RfidEncodePage() {
               setError(null);
               setScanLoading(true);
               setLookupName(null);
-              fetch(`/api/tito/ticket/${encodeURIComponent(slug)}`)
+              fetchWithTimeout(`/api/tito/ticket/${encodeURIComponent(slug)}`)
                 .then(res => res.json())
                 .then(data => {
                   if (data.success && data.data?.convocationNumber) {
@@ -166,8 +275,8 @@ export default function RfidEncodePage() {
                     setConvocationNumber('');
                   }
                 })
-                .catch(() => {
-                  setError('Failed to look up ticket');
+                .catch((err) => {
+                  setError(err.name === 'AbortError' ? 'Lookup timed out — try again' : 'Failed to look up ticket');
                   setConvocationNumber('');
                 })
                 .finally(() => setScanLoading(false));
@@ -182,7 +291,7 @@ export default function RfidEncodePage() {
       }
     };
 
-    window.addEventListener('keydown', handleGlobalKeyDown, true); // capture phase
+    window.addEventListener('keydown', handleGlobalKeyDown, true);
     return () => {
       window.removeEventListener('keydown', handleGlobalKeyDown, true);
       if (qrBufferTimeoutRef.current) clearTimeout(qrBufferTimeoutRef.current);
@@ -194,7 +303,6 @@ export default function RfidEncodePage() {
   const lastScannedTime = useRef<number>(0);
 
   // Detect rapid keyboard input (reader types very fast, <50ms between keys)
-  // Auto-link when reader scan is detected
   const handleEpcKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     const now = Date.now();
 
@@ -207,29 +315,24 @@ export default function RfidEncodePage() {
 
     keyTimestamps.current.push(now);
 
-    // Keep only last 10 timestamps
     if (keyTimestamps.current.length > 10) {
       keyTimestamps.current = keyTimestamps.current.slice(-10);
     }
 
-    // If Enter is pressed and we have rapid input, it's from the reader
     if (e.key === 'Enter') {
-      e.preventDefault(); // Don't submit form on Enter from reader
+      e.preventDefault();
 
       const timestamps = keyTimestamps.current;
-      let isReaderScan = false;
       if (timestamps.length >= 5) {
         const avgGap =
           (timestamps[timestamps.length - 1] - timestamps[0]) / (timestamps.length - 1);
         if (avgGap < 50) {
-          isReaderScan = true;
           setReaderDetected(true);
           setLastScanTime(now);
         }
       }
       keyTimestamps.current = [];
 
-      // Get the current EPC value from the input
       const currentEpc = (e.target as HTMLInputElement).value.toUpperCase().trim();
 
       // Duplicate read prevention: ignore same EPC within 3 seconds
@@ -244,9 +347,8 @@ export default function RfidEncodePage() {
         lastScannedTime.current = now;
       }
 
-      // Auto-link: trigger linking on Enter (both reader scan and manual typing)
+      // Auto-link: trigger linking on Enter
       if (autoLinkEnabled && currentEpc) {
-        // Pass EPC directly — don't rely on React state
         setTimeout(() => {
           autoLinkRef.current?.(currentEpc);
         }, 100);
@@ -264,16 +366,17 @@ export default function RfidEncodePage() {
       if (!epcValue) return;
       if (!encodedBy.trim()) {
         setError('Please enter your name (Encoded By) before auto-linking');
+        beep('error');
         return;
       }
       if (tagType === 'graduate' && !convocationNumber.trim()) {
         setError('Enter convocation number first, then scan the tag');
+        beep('error');
         convocationInputRef.current?.focus();
         setEpc('');
         return;
       }
 
-      // Skip confirmation dialog — directly encode
       const normalizedEpc = epcValue.toUpperCase().trim();
       const encodeData = {
         epc: normalizedEpc,
@@ -288,8 +391,10 @@ export default function RfidEncodePage() {
       setError(null);
       setSuccessMessage(null);
       localStorage.setItem('rfid_encoded_by', encodedBy);
+      // Lock "Encoded By" after first encode
+      if (!encodedByLocked) setEncodedByLocked(true);
 
-      fetch('/api/rfid/encode', {
+      fetchWithTimeout('/api/rfid/encode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -303,10 +408,16 @@ export default function RfidEncodePage() {
             setError(data.error || 'Failed to encode tag');
             // If already tagged, reset EPC so operator can move to next
             if (data.alreadyTagged) {
+              beep('warning');
               setEpc('');
+            } else {
+              beep('error');
+              // Keep EPC on other failures so operator can retry
             }
             return;
           }
+
+          beep('success');
 
           const tag = data.data;
           setEncodedTags(prev => [
@@ -321,15 +432,20 @@ export default function RfidEncodePage() {
             ...prev,
           ]);
 
+          // Update persistent session counter
+          const newCount = sessionCount + 1;
+          setSessionCount(newCount);
+          persistSessionCount(newCount);
+
           const emoji = tag.type === 'graduate' ? ' 🎓' : ' 📦';
           const titoWarning = tag.type === 'graduate' && !tag.titoTicketSlug
             ? ' ⚠️ No Tito ticket'
             : '';
           setSuccessMessage(
-            `✅ Linked ${tag.epc.slice(0, 12)}... → ${tag.convocationNumber || tag.boxId || tag.epc}${tag.graduateName ? ` (${tag.graduateName})` : ''}${emoji} Tag linked${titoWarning}`
+            `✅ #${newCount} Linked ${tag.epc.slice(0, 12)}... → ${tag.convocationNumber || tag.boxId || tag.epc}${tag.graduateName ? ` (${tag.graduateName})` : ''}${emoji}${titoWarning}`
           );
 
-          // Reset for next — focus goes to convocation number input
+          // Reset for next
           setEpc('');
           setConvocationNumber('');
           setBoxId('');
@@ -339,19 +455,23 @@ export default function RfidEncodePage() {
           setLookupName(null);
           setStep1Locked(false);
 
-          // Auto-focus convocation number for next tag
           setTimeout(() => convocationInputRef.current?.focus(), 300);
         })
         .catch(err => {
-          setError(`Network error: ${err instanceof Error ? err.message : 'Unknown error'}`);
+          const msg = err.name === 'AbortError'
+            ? 'Request timed out — check network and try again'
+            : `Network error: ${err instanceof Error ? err.message : 'Unknown error'}`;
+          setError(msg);
+          beep('error');
+          // Keep EPC so operator can retry
         })
         .finally(() => {
           setLoading(false);
         });
     };
-  }, [convocationNumber, tagType, boxId, boxLabel, encodedBy, loading]);
+  }, [convocationNumber, tagType, boxId, boxLabel, encodedBy, encodedByLocked, loading, sessionCount, beep]);
 
-  // After successful encode, focus convocation number field (not EPC)
+  // After successful encode, focus convocation number field
   useEffect(() => {
     if (successMessage && convocationInputRef.current) {
       setTimeout(() => convocationInputRef.current?.focus(), 300);
@@ -359,20 +479,22 @@ export default function RfidEncodePage() {
   }, [successMessage]);
 
   // Lock Step 1 and auto-move to Step 2 when graduate name is found
-  // Add cooldown to prevent nearby RFID tags from being read immediately
+  // Show visible cooldown indicator
   useEffect(() => {
     if (lookupName && !epc.trim()) {
       setStep1Locked(true);
       // Block EPC reads for 1.5s to avoid stray nearby tag reads
       epcBlockedUntilRef.current = Date.now() + 1500;
+      setCooldownActive(true);
       const timer = setTimeout(() => {
         epcInputRef.current?.focus();
+        setCooldownActive(false);
       }, 1500);
       return () => clearTimeout(timer);
     }
   }, [lookupName, epc]);
 
-  // Debounced Tito URL detection — waits for input to stabilize (barcode scanners type char by char)
+  // Debounced Tito URL detection
   const titoLookupRef = useRef(false);
   useEffect(() => {
     if (!convocationNumber || titoLookupRef.current) return;
@@ -389,7 +511,7 @@ export default function RfidEncodePage() {
       setConvocationNumber('Looking up...');
       setError(null);
       setScanLoading(true);
-      fetch(`/api/tito/ticket/${encodeURIComponent(slug)}`)
+      fetchWithTimeout(`/api/tito/ticket/${encodeURIComponent(slug)}`)
         .then(res => res.json())
         .then(data => {
           console.log('[Encode] Tito API response:', data);
@@ -402,8 +524,8 @@ export default function RfidEncodePage() {
             setConvocationNumber('');
           }
         })
-        .catch(() => {
-          setError('Failed to look up ticket');
+        .catch((err) => {
+          setError(err.name === 'AbortError' ? 'Lookup timed out — try again' : 'Failed to look up ticket');
           setConvocationNumber('');
         })
         .finally(() => {
@@ -415,7 +537,7 @@ export default function RfidEncodePage() {
     return () => clearTimeout(timer);
   }, [convocationNumber]);
 
-  // Handle QR scan result — looks up ticket to get convocation number
+  // Handle QR scan result
   const handleScan = useCallback(async (query: string, type: SearchInputType) => {
     setError(null);
     setScanLoading(true);
@@ -433,7 +555,6 @@ export default function RfidEncodePage() {
         setTagType('graduate');
         setShowScanner(false);
         setScanLoading(false);
-        // Auto-lookup name
         lookupConvocationNumber(query.toUpperCase());
         return;
       }
@@ -444,7 +565,7 @@ export default function RfidEncodePage() {
         return;
       }
 
-      const response = await fetch(`/api/tito/ticket/${ticketSlug}`);
+      const response = await fetchWithTimeout(`/api/tito/ticket/${ticketSlug}`);
       const data = await response.json();
 
       if (!data.success || !data.data) {
@@ -466,17 +587,22 @@ export default function RfidEncodePage() {
       setShowScanner(false);
       setSuccessMessage(`Found: ${data.data.name || convNum}`);
     } catch (err) {
-      setError(`Lookup failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      if (err instanceof Error && err.name === 'AbortError') {
+        setError('Lookup timed out — try again');
+      } else {
+        setError(`Lookup failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      }
     } finally {
       setScanLoading(false);
     }
   }, []);
 
-  // Look up graduate name from convocation number
+  // Look up graduate name from convocation number — with loading state & timeout
   const lookupConvocationNumber = async (convNum: string) => {
     if (!convNum || convNum.length < 5) return;
+    setLookupLoading(true);
     try {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(convNum)}`);
+      const response = await fetchWithTimeout(`/api/search?q=${encodeURIComponent(convNum)}`, {}, 10000);
       const data = await response.json();
       if (data.success && data.data && data.data.length > 0) {
         const match = data.data.find(
@@ -487,8 +613,13 @@ export default function RfidEncodePage() {
           setLookupName(match.name || null);
         }
       }
-    } catch {
-      // Silently fail lookup
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        console.warn('[Encode] Convocation lookup timed out for:', convNum);
+      }
+      // Silently fail lookup — operator can still proceed
+    } finally {
+      setLookupLoading(false);
     }
   };
 
@@ -527,9 +658,10 @@ export default function RfidEncodePage() {
     setSuccessMessage(null);
 
     localStorage.setItem('rfid_encoded_by', encodedBy);
+    if (!encodedByLocked) setEncodedByLocked(true);
 
     try {
-      const response = await fetch('/api/rfid/encode', {
+      const response = await fetchWithTimeout('/api/rfid/encode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -543,10 +675,15 @@ export default function RfidEncodePage() {
       if (!data.success) {
         setError(data.error || 'Failed to encode tag');
         if (data.alreadyTagged) {
+          beep('warning');
           setEpc('');
+        } else {
+          beep('error');
         }
         return;
       }
+
+      beep('success');
 
       const tag = data.data;
       setEncodedTags(prev => [
@@ -561,16 +698,19 @@ export default function RfidEncodePage() {
         ...prev,
       ]);
 
+      const newCount = sessionCount + 1;
+      setSessionCount(newCount);
+      persistSessionCount(newCount);
+
       const titoWarning = tag.type === 'graduate' && !tag.titoTicketSlug
         ? ' ⚠️ No Tito ticket linked — check-in & QR code will not work!'
         : tag.titoTicketSlug
         ? ' 🎟️ Tito linked'
         : '';
       setSuccessMessage(
-        `✅ Linked ${tag.epc.slice(0, 12)}... → ${tag.convocationNumber || tag.boxId || tag.epc}${tag.graduateName ? ` (${tag.graduateName})` : ''}${titoWarning}`
+        `✅ #${newCount} Linked ${tag.epc.slice(0, 12)}... → ${tag.convocationNumber || tag.boxId || tag.epc}${tag.graduateName ? ` (${tag.graduateName})` : ''}${titoWarning}`
       );
 
-      // Reset for next scan (keep encodedBy and convocation number cleared)
       setEpc('');
       setConvocationNumber('');
       setBoxId('');
@@ -580,7 +720,11 @@ export default function RfidEncodePage() {
       setLookupName(null);
       setStep1Locked(false);
     } catch (err) {
-      setError(`Network error: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      const msg = err instanceof Error && err.name === 'AbortError'
+        ? 'Request timed out — check network and try again'
+        : `Network error: ${err instanceof Error ? err.message : 'Unknown error'}`;
+      setError(msg);
+      beep('error');
     } finally {
       setLoading(false);
     }
@@ -608,7 +752,7 @@ export default function RfidEncodePage() {
           >
             <ArrowLeft className="w-5 h-5" />
           </Link>
-          <div>
+          <div className="flex-1">
             <h1 className="text-2xl font-bold flex items-center gap-3">
               <Radio className="w-7 h-7 text-blue-400" />
               RFID Tag Encoding
@@ -616,6 +760,25 @@ export default function RfidEncodePage() {
             <p className="text-slate-400 mt-1">
               Link RFID tags to certificates — place tag on WD01 reader to scan
             </p>
+          </div>
+          {/* Session counter badge */}
+          <div className="flex items-center gap-3">
+            <div className="text-right">
+              <p className="text-2xl font-bold text-blue-400 tabular-nums">{sessionCount}</p>
+              <p className="text-xs text-slate-500">today</p>
+            </div>
+            {/* Audio toggle */}
+            <button
+              onClick={() => setAudioEnabled(!audioEnabled)}
+              className={`p-2 rounded-lg transition-colors ${
+                audioEnabled
+                  ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                  : 'bg-slate-800/50 text-slate-500 border border-slate-700/50'
+              }`}
+              title={audioEnabled ? 'Audio feedback ON — click to mute' : 'Audio feedback OFF — click to enable'}
+            >
+              {audioEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
           </div>
         </div>
 
@@ -726,16 +889,42 @@ export default function RfidEncodePage() {
               </div>
             </div>
 
-            {/* Encoded By */}
+            {/* Encoded By — locks after first encode */}
             <div className="mb-4">
-              <label className="block text-sm font-medium text-slate-300 mb-1">Encoded By</label>
-              <input
-                type="text"
-                value={encodedBy}
-                onChange={e => setEncodedBy(e.target.value)}
-                placeholder="Your name"
-                className="w-full px-3 py-2 bg-slate-900/50 border border-slate-600 rounded-lg text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-              />
+              <label className="block text-sm font-medium text-slate-300 mb-1 flex items-center gap-2">
+                Encoded By
+                {encodedByLocked && (
+                  <span className="text-xs text-green-400 flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Locked
+                  </span>
+                )}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={encodedBy}
+                  onChange={e => {
+                    if (!encodedByLocked) setEncodedBy(e.target.value);
+                  }}
+                  readOnly={encodedByLocked}
+                  placeholder="Your name"
+                  className={`flex-1 px-3 py-2 bg-slate-900/50 border rounded-lg text-slate-200 placeholder:text-slate-500 focus:outline-none font-medium ${
+                    encodedByLocked
+                      ? 'border-green-500/30 bg-green-500/5 cursor-not-allowed'
+                      : 'border-slate-600 focus:border-blue-500'
+                  }`}
+                />
+                {encodedByLocked && (
+                  <button
+                    onClick={() => setEncodedByLocked(false)}
+                    className="px-3 py-2 text-xs bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors flex items-center gap-1 text-slate-300"
+                    title="Unlock to change operator name"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    Change
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Step 1: Convocation Number (for graduate) */}
@@ -780,72 +969,77 @@ export default function RfidEncodePage() {
                 ) : (
                   <>
                     <div className="flex gap-2">
-                      <input
-                        ref={convocationInputRef}
-                        type="text"
-                        value={convocationNumber}
-                        autoFocus
-                        onChange={e => {
-                          const val = e.target.value;
-                          // Detect stray RFID hex reads landing in convocation field
-                          // RFID EPCs are 24 or 32 hex chars — not a valid convocation number
-                          const trimmed = val.trim().toUpperCase();
-                          if (/^[0-9A-F]{20,}$/.test(trimmed)) {
-                            console.log('[Encode] RFID hex detected in convocation field, clearing:', trimmed.slice(0, 12));
-                            setConvocationNumber('');
-                            return;
-                          }
-                          setConvocationNumber(val);
-                          setLookupName(null);
-                        }}
-                        onBlur={() => lookupConvocationNumber(convocationNumber)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter' && convocationNumber.trim()) {
-                            e.preventDefault();
-                            const val = convocationNumber.trim();
-                            // Handle Tito URL immediately on Enter (USB scanner sends Enter after typing)
-                            const slugMatch = val.match(/ti_[a-zA-Z0-9]+/i);
-                            if (slugMatch || /ti[._]to/i.test(val)) {
-                              const slug = slugMatch ? slugMatch[0] : null;
-                              if (slug) {
-                                console.log('[Encode] Tito URL from input Enter:', slug);
-                                setConvocationNumber('Looking up...');
-                                setError(null);
-                                setScanLoading(true);
-                                setLookupName(null);
-                                fetch(`/api/tito/ticket/${encodeURIComponent(slug)}`)
-                                  .then(res => res.json())
-                                  .then(data => {
-                                    if (data.success && data.data?.convocationNumber) {
-                                      setConvocationNumber(data.data.convocationNumber.toUpperCase());
-                                      setLookupName(data.data.name || null);
-                                      setSuccessMessage(`Found: ${data.data.name || data.data.convocationNumber}`);
-                                    } else {
-                                      setError(`Ticket not found for: ${slug}`);
-                                      setConvocationNumber('');
-                                    }
-                                  })
-                                  .catch(() => {
-                                    setError('Failed to look up ticket');
-                                    setConvocationNumber('');
-                                  })
-                                  .finally(() => setScanLoading(false));
-                              }
-                            } else {
-                              lookupConvocationNumber(val);
-                              // Don't auto-focus EPC — wait for lookupName to trigger step1Locked
+                      <div className="flex-1 relative">
+                        <input
+                          ref={convocationInputRef}
+                          type="text"
+                          value={convocationNumber}
+                          autoFocus
+                          onChange={e => {
+                            const val = e.target.value;
+                            const trimmed = val.trim().toUpperCase();
+                            if (/^[0-9A-F]{20,}$/.test(trimmed)) {
+                              console.log('[Encode] RFID hex detected in convocation field, clearing:', trimmed.slice(0, 12));
+                              setConvocationNumber('');
+                              return;
                             }
-                          }
-                        }}
-                        placeholder="Convocation no. or scan QR / paste Tito URL"
-                        className="flex-1 px-3 py-2 bg-slate-900/50 border border-slate-600 rounded-lg text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-blue-500 font-mono"
-                      />
+                            setConvocationNumber(val);
+                            setLookupName(null);
+                          }}
+                          onBlur={() => lookupConvocationNumber(convocationNumber)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' && convocationNumber.trim()) {
+                              e.preventDefault();
+                              const val = convocationNumber.trim();
+                              const slugMatch = val.match(/ti_[a-zA-Z0-9]+/i);
+                              if (slugMatch || /ti[._]to/i.test(val)) {
+                                const slug = slugMatch ? slugMatch[0] : null;
+                                if (slug) {
+                                  console.log('[Encode] Tito URL from input Enter:', slug);
+                                  setConvocationNumber('Looking up...');
+                                  setError(null);
+                                  setScanLoading(true);
+                                  setLookupName(null);
+                                  fetchWithTimeout(`/api/tito/ticket/${encodeURIComponent(slug)}`)
+                                    .then(res => res.json())
+                                    .then(data => {
+                                      if (data.success && data.data?.convocationNumber) {
+                                        setConvocationNumber(data.data.convocationNumber.toUpperCase());
+                                        setLookupName(data.data.name || null);
+                                        setSuccessMessage(`Found: ${data.data.name || data.data.convocationNumber}`);
+                                      } else {
+                                        setError(`Ticket not found for: ${slug}`);
+                                        setConvocationNumber('');
+                                      }
+                                    })
+                                    .catch((err) => {
+                                      setError(err.name === 'AbortError' ? 'Lookup timed out — try again' : 'Failed to look up ticket');
+                                      setConvocationNumber('');
+                                    })
+                                    .finally(() => setScanLoading(false));
+                                }
+                              } else {
+                                lookupConvocationNumber(val);
+                              }
+                            }
+                          }}
+                          placeholder="Convocation no. or scan QR / paste Tito URL"
+                          className="w-full px-3 py-2 bg-slate-900/50 border border-slate-600 rounded-lg text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-blue-500 font-mono"
+                        />
+                        {/* Loading spinner for convocation lookup */}
+                        {(lookupLoading || scanLoading) && (
+                          <div className="absolute right-10 top-1/2 -translate-y-1/2">
+                            <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+                          </div>
+                        )}
+                      </div>
                       <button
                         onClick={() => lookupConvocationNumber(convocationNumber)}
-                        className="px-3 py-2 text-sm bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors"
+                        disabled={lookupLoading}
+                        className="px-3 py-2 text-sm bg-slate-700 hover:bg-slate-600 disabled:opacity-50 rounded-lg transition-colors"
                         title="Look up name"
                       >
-                        <Search className="w-4 h-4" />
+                        {lookupLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                       </button>
                     </div>
                     {lookupName && (
@@ -930,12 +1124,15 @@ export default function RfidEncodePage() {
               className={`mb-4 p-4 rounded-xl border-2 border-dashed transition-colors ${
                 tagType === 'graduate' && !step1Locked
                   ? 'border-slate-600/30 bg-slate-900/20 opacity-50 cursor-not-allowed'
-                  : epc
-                    ? 'border-green-500/50 bg-green-500/5 cursor-text'
-                    : 'border-blue-500/40 bg-blue-500/5 cursor-text'
+                  : cooldownActive
+                    ? 'border-amber-500/40 bg-amber-500/5 cursor-wait'
+                    : epc
+                      ? 'border-green-500/50 bg-green-500/5 cursor-text'
+                      : 'border-blue-500/40 bg-blue-500/5 cursor-text'
               }`}
               onClick={() => {
                 if (tagType === 'graduate' && !step1Locked) return;
+                if (cooldownActive) return;
                 epcInputRef.current?.focus();
               }}
             >
@@ -946,7 +1143,12 @@ export default function RfidEncodePage() {
                       step1Locked ? 'bg-blue-500/20 text-blue-400' : 'bg-slate-700 text-slate-500'
                     }`}>2</span>
                   )}
-                  {tagType === 'graduate'
+                  {cooldownActive ? (
+                    <span className="flex items-center gap-1.5 text-amber-400">
+                      <Timer className="w-4 h-4 animate-pulse" />
+                      Wait — blocking stray reads...
+                    </span>
+                  ) : tagType === 'graduate'
                     ? step1Locked
                       ? 'Scan Tag (place on WD01 reader)'
                       : 'Scan Tag (complete Step 1 first)'
@@ -976,19 +1178,16 @@ export default function RfidEncodePage() {
                 maxLength={32}
                 onChange={e => {
                   const now = Date.now();
-                  // Block EPC reads during cooldown (after convocation verified)
                   if (now < epcBlockedUntilRef.current) {
                     console.log('[Encode] EPC blocked during cooldown, clearing');
                     setEpc('');
                     return;
                   }
-                  // Block EPC reads if Step 1 not complete (graduate mode)
                   if (tagType === 'graduate' && !step1Locked) {
                     console.log('[Encode] EPC blocked — Step 1 not complete, clearing');
                     setEpc('');
                     return;
                   }
-                  // Cap at 32 chars — WD01 reader sometimes sends EPC twice (64 chars)
                   const val = e.target.value.slice(0, 32);
                   setEpc(val);
                   const trimmed = val.trim();
@@ -1022,21 +1221,27 @@ export default function RfidEncodePage() {
                   ))}
                 </div>
               ) : (
-                <div className={`flex flex-wrap gap-1 ${!epc ? 'animate-pulse' : ''}`}>
+                <div className={`flex flex-wrap gap-1 ${cooldownActive ? '' : !epc ? 'animate-pulse' : ''}`}>
                   {Array.from({ length: 24 }).map((_, i) => (
                     <div
                       key={i}
-                      className="w-7 h-9 flex items-center justify-center bg-slate-900/30 border border-slate-600/40 rounded text-slate-600 font-mono text-sm"
+                      className={`w-7 h-9 flex items-center justify-center rounded font-mono text-sm ${
+                        cooldownActive
+                          ? 'bg-amber-900/20 border border-amber-500/20 text-amber-600'
+                          : 'bg-slate-900/30 border border-slate-600/40 text-slate-600'
+                      }`}
                     >
                       -
                     </div>
                   ))}
                 </div>
               )}
-              <p className="text-xs text-slate-500 mt-2">
-                {epc
-                  ? `Tag scanned: ${epc.length} characters`
-                  : 'Click here, then place tag on reader'}
+              <p className="text-xs mt-2" style={{ color: cooldownActive ? '#f59e0b' : '#64748b' }}>
+                {cooldownActive
+                  ? 'Cooldown active — nearby tags blocked for 1.5s'
+                  : epc
+                    ? `Tag scanned: ${epc.length} characters`
+                    : 'Click here, then place tag on reader'}
               </p>
             </div>
 
@@ -1045,14 +1250,16 @@ export default function RfidEncodePage() {
               <div className={`mb-4 p-3 rounded-lg flex items-start gap-2 ${
                 error.includes('already tagged')
                   ? 'bg-amber-500/20 border border-amber-500/50'
-                  : 'bg-red-500/10 border border-red-500/30'
+                  : error.includes('timed out')
+                    ? 'bg-orange-500/15 border border-orange-500/40'
+                    : 'bg-red-500/10 border border-red-500/30'
               }`}>
                 {error.includes('already tagged') ? (
                   <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                 ) : (
                   <XCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
                 )}
-                <div>
+                <div className="flex-1">
                   <p className={`text-sm font-medium ${
                     error.includes('already tagged') ? 'text-amber-300' : 'text-red-300'
                   }`}>
@@ -1061,14 +1268,30 @@ export default function RfidEncodePage() {
                   {error.includes('already tagged') && (
                     <p className="text-sm text-amber-200/80 mt-1">{error}</p>
                   )}
+                  {error.includes('timed out') && (
+                    <p className="text-xs text-orange-300/70 mt-1">Check your internet connection and try scanning again</p>
+                  )}
                 </div>
+                {/* Retry button for network/timeout errors */}
+                {(error.includes('Network error') || error.includes('timed out')) && epc && (
+                  <button
+                    onClick={() => {
+                      setError(null);
+                      if (autoLinkRef.current) autoLinkRef.current(epc);
+                    }}
+                    className="px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors text-white font-medium shrink-0"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             )}
 
             {successMessage && (
-              <div className="mb-4 p-3 bg-green-500/10 border border-green-500/30 rounded-lg flex items-start gap-2">
+              <div className="mb-4 p-3 bg-green-500/10 border border-green-500/30 rounded-lg flex items-start gap-2 animate-in fade-in duration-300">
                 <CheckCircle className="w-5 h-5 text-green-400 shrink-0 mt-0.5" />
-                <p className="text-sm text-green-300">{successMessage}</p>
+                <p className="text-sm text-green-300 flex-1">{successMessage}</p>
+                <span className="text-xs text-green-500/50">auto-dismiss</span>
               </div>
             )}
 
@@ -1086,9 +1309,7 @@ export default function RfidEncodePage() {
               ) : (
                 <>
                   <Radio className="w-5 h-5" />
-                  {autoLinkEnabled
-                    ? `#${encodedTags.length + 1} Link Tag to Certificate`
-                    : 'Link Tag to Certificate'}
+                  #{sessionCount + 1} Link Tag to Certificate
                 </>
               )}
             </button>
@@ -1106,7 +1327,7 @@ export default function RfidEncodePage() {
               Session History
               {encodedTags.length > 0 && (
                 <span className="ml-auto text-sm font-normal text-slate-400">
-                  {encodedTags.length} tags
+                  {encodedTags.length} this session / {sessionCount} today
                 </span>
               )}
             </h2>
@@ -1116,6 +1337,11 @@ export default function RfidEncodePage() {
                 <Radio className="w-12 h-12 mx-auto mb-3 opacity-30" />
                 <p>No tags encoded in this session</p>
                 <p className="text-sm mt-1">Encoded tags will appear here</p>
+                {sessionCount > 0 && (
+                  <p className="text-xs mt-3 text-blue-400/60">
+                    {sessionCount} tags encoded today (prior sessions)
+                  </p>
+                )}
               </div>
             ) : (
               <div className="space-y-3 max-h-[500px] overflow-y-auto">
@@ -1134,7 +1360,7 @@ export default function RfidEncodePage() {
                         {displayEpc(tag.epc)}
                       </span>
                       <span className="ml-auto text-xs px-2 py-0.5 rounded-full bg-green-500/20 text-green-400">
-                        Linked
+                        #{sessionCount - i}
                       </span>
                     </div>
                     {tag.convocationNumber && (
