@@ -38,6 +38,48 @@ function displayEpc(epc: string): string {
   return upper;
 }
 
+// ─── Convocation Number Validation & RFID Hex Stripping ─────────────────────
+// Convocation numbers: 2-3 digits + 2-4 letters + 3-5 digits (e.g., 120AEC1001, 23WEC001)
+const CONV_NUM_RE = /^\d{2,3}[A-Z]{2,4}\d{3,5}$/i;
+// Convocation number with trailing RFID hex appended (the core interference bug)
+const CONV_PLUS_HEX_RE = /^(\d{2,3}[A-Z]{2,4}\d{3,5})([0-9A-F]{3,})$/i;
+// Pure RFID hex
+const PURE_HEX_RE = /^[0-9A-F]{20,}$/;
+// Max length a convocation number can ever be
+const CONV_NUM_MAX_LEN = 13;
+
+// Sanitize convocation input — strips RFID hex that gets appended during simultaneous scan
+function sanitizeConvocationInput(raw: string): { cleaned: string; hadRfidNoise: boolean } {
+  const trimmed = raw.trim().toUpperCase();
+
+  // Pure RFID hex in convocation field — clear entirely
+  if (PURE_HEX_RE.test(trimmed)) {
+    return { cleaned: '', hadRfidNoise: true };
+  }
+
+  // Convocation number with RFID hex appended (e.g., "120AEC1001EDC60D5AE")
+  const match = trimmed.match(CONV_PLUS_HEX_RE);
+  if (match) {
+    console.log(`[Encode] Stripped RFID noise from convocation: "${trimmed}" → "${match[1]}"`);
+    return { cleaned: match[1], hadRfidNoise: true };
+  }
+
+  // Too long to be a valid convocation number — try to extract one from the start
+  if (trimmed.length > CONV_NUM_MAX_LEN) {
+    const extractMatch = trimmed.match(/^(\d{2,3}[A-Z]{2,4}\d{3,5})/i);
+    if (extractMatch) {
+      console.log(`[Encode] Truncated overflow: "${trimmed}" → "${extractMatch[1]}"`);
+      return { cleaned: extractMatch[1], hadRfidNoise: true };
+    }
+    // If it doesn't even start with a valid conv number pattern, it's garbage
+    if (trimmed.length > 20) {
+      return { cleaned: '', hadRfidNoise: true };
+    }
+  }
+
+  return { cleaned: raw, hadRfidNoise: false };
+}
+
 // ─── Audio Feedback ──────────────────────────────────────────────────────────
 // Web Audio API beeps — no external files needed
 
@@ -180,6 +222,11 @@ export default function RfidEncodePage() {
   const epcBlockedUntilRef = useRef<number>(0);
   const [cooldownActive, setCooldownActive] = useState(false);
 
+  // RFID suppression: when convocation field is active, block RFID hex bursts
+  const convocationInputActiveRef = useRef(false);
+  // Tracks the hex-only portion of rapid input to detect RFID interference
+  const hexBurstRef = useRef({ count: 0, lastTime: 0 });
+
   // Track keyboard input speed to detect reader vs manual typing
   const keyTimestamps = useRef<number[]>([]);
 
@@ -208,12 +255,41 @@ export default function RfidEncodePage() {
   }, [audioEnabled]);
 
   // Global USB QR scanner listener — captures Tito URLs from handheld scanner
+  // Also suppresses RFID hex bursts when convocation field is active
   const qrBufferRef = useRef('');
   const qrLastKeyRef = useRef(0);
   const qrBufferTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const now = Date.now();
+
+      // ─── RFID suppression: block hex bursts when convocation field is focused ───
+      // When convocation input is active and we detect rapid hex characters,
+      // these are from the RFID reader (not the QR scanner or human typing).
+      // Block them to prevent "120AEC1001EDC60D5AE..." corruption.
+      if (convocationInputActiveRef.current && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const char = e.key.toUpperCase();
+        const isHexChar = /^[0-9A-F]$/.test(char);
+        const gap = now - hexBurstRef.current.lastTime;
+
+        if (isHexChar && gap < 60) {
+          // Rapid hex character — likely RFID reader
+          hexBurstRef.current.count++;
+          hexBurstRef.current.lastTime = now;
+
+          // After 8+ rapid hex chars, this is definitely RFID interference — block it
+          if (hexBurstRef.current.count >= 8) {
+            e.preventDefault();
+            e.stopPropagation();
+            // Also preemptively block EPC field
+            epcBlockedUntilRef.current = Math.max(epcBlockedUntilRef.current, now + 2000);
+            return;
+          }
+        } else if (gap >= 60) {
+          // Gap too long or non-hex char — reset burst counter
+          hexBurstRef.current = { count: isHexChar ? 1 : 0, lastTime: now };
+        }
+      }
 
       // Buffer single printable characters that arrive rapidly (< 100ms apart = scanner)
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -270,6 +346,8 @@ export default function RfidEncodePage() {
                     setLookupName(data.data.name || null);
                     setSuccessMessage(`Found: ${data.data.name || data.data.convocationNumber}`);
                     setTagType('graduate');
+                    // Block RFID reads while QR scan result is being processed
+                    epcBlockedUntilRef.current = Math.max(epcBlockedUntilRef.current, Date.now() + 2000);
                   } else {
                     setError(`Ticket not found for: ${slug}`);
                     setConvocationNumber('');
@@ -282,9 +360,13 @@ export default function RfidEncodePage() {
                 .finally(() => setScanLoading(false));
             }
           } else if (isConvNumber) {
-            setConvocationNumber(scanned.toUpperCase());
+            const { cleaned } = sanitizeConvocationInput(scanned);
+            const convNum = (cleaned || scanned).toUpperCase();
+            setConvocationNumber(convNum);
             setTagType('graduate');
-            lookupConvocationNumber(scanned.toUpperCase());
+            // Block RFID reads immediately when QR scan fills convocation
+            epcBlockedUntilRef.current = Math.max(epcBlockedUntilRef.current, Date.now() + 2000);
+            lookupConvocationNumber(convNum);
           }
           return;
         }
@@ -975,22 +1057,51 @@ export default function RfidEncodePage() {
                           type="text"
                           value={convocationNumber}
                           autoFocus
+                          maxLength={CONV_NUM_MAX_LEN + 20}
+                          onFocus={() => {
+                            convocationInputActiveRef.current = true;
+                            hexBurstRef.current = { count: 0, lastTime: 0 };
+                          }}
+                          onBlur={() => {
+                            convocationInputActiveRef.current = false;
+                            hexBurstRef.current = { count: 0, lastTime: 0 };
+                            // Sanitize on blur (catches any remaining RFID noise)
+                            if (convocationNumber) {
+                              const { cleaned } = sanitizeConvocationInput(convocationNumber);
+                              if (cleaned !== convocationNumber) {
+                                setConvocationNumber(cleaned);
+                              }
+                            }
+                            lookupConvocationNumber(convocationNumber);
+                          }}
                           onChange={e => {
-                            const val = e.target.value;
-                            const trimmed = val.trim().toUpperCase();
-                            if (/^[0-9A-F]{20,}$/.test(trimmed)) {
-                              console.log('[Encode] RFID hex detected in convocation field, clearing:', trimmed.slice(0, 12));
-                              setConvocationNumber('');
+                            const raw = e.target.value;
+                            const { cleaned, hadRfidNoise } = sanitizeConvocationInput(raw);
+
+                            if (hadRfidNoise) {
+                              console.log(`[Encode] RFID noise stripped: "${raw}" → "${cleaned}"`);
+                              setConvocationNumber(cleaned);
+                              if (cleaned) {
+                                // Valid convocation number was extracted — auto-lookup
+                                setLookupName(null);
+                                lookupConvocationNumber(cleaned.toUpperCase());
+                              }
                               return;
                             }
-                            setConvocationNumber(val);
+
+                            setConvocationNumber(raw);
                             setLookupName(null);
                           }}
-                          onBlur={() => lookupConvocationNumber(convocationNumber)}
                           onKeyDown={e => {
                             if (e.key === 'Enter' && convocationNumber.trim()) {
                               e.preventDefault();
-                              const val = convocationNumber.trim();
+                              // Sanitize before processing — strip any RFID noise from Enter
+                              const { cleaned } = sanitizeConvocationInput(convocationNumber);
+                              const val = cleaned.trim();
+                              if (cleaned !== convocationNumber) {
+                                setConvocationNumber(cleaned);
+                              }
+                              if (!val) return;
                               const slugMatch = val.match(/ti_[a-zA-Z0-9]+/i);
                               if (slugMatch || /ti[._]to/i.test(val)) {
                                 const slug = slugMatch ? slugMatch[0] : null;
@@ -1189,6 +1300,12 @@ export default function RfidEncodePage() {
                     return;
                   }
                   const val = e.target.value.slice(0, 32);
+                  // Reject if it starts with a convocation number pattern (QR leak into EPC field)
+                  if (/^\d{2,3}[A-Z]/i.test(val.trim())) {
+                    console.log('[Encode] Convocation number detected in EPC field, rejecting:', val.slice(0, 12));
+                    setEpc('');
+                    return;
+                  }
                   setEpc(val);
                   const trimmed = val.trim();
                   if (autoLinkEnabled && (trimmed.length === 32 || trimmed.length === 24)) {
