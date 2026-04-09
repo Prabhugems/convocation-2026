@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createRfidTag, getTagByEpc } from '@/lib/rfid';
+import { createRfidTag, getTagByEpc, getTagsByConvocationNumber } from '@/lib/rfid';
 import { getTicketByConvocationNumber } from '@/lib/tito';
 import { getAirtableDataByConvocationNumber } from '@/lib/airtable';
 import {
@@ -63,6 +63,26 @@ export async function POST(request: NextRequest) {
         { success: false, error: `This tag is already linked to ${existing.data.convocationNumber || existing.data.boxId || 'another record'}`, data: existing.data },
         { status: 409 }
       );
+    }
+
+    // Check if convocation number is already tagged (prevent duplicate encoding)
+    if (tagType === 'graduate' && convocationNumber) {
+      const convNum = (convocationNumber as string).toUpperCase().trim();
+      const existingTags = await getTagsByConvocationNumber(convNum);
+      if (existingTags.success && existingTags.data && existingTags.data.length > 0) {
+        const activeTag = existingTags.data.find(t => t.status !== 'void');
+        if (activeTag) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `${convNum} is already tagged with EPC ${activeTag.epc.slice(0, 12)}... (Status: ${activeTag.status}, Station: ${activeTag.currentStation})`,
+              alreadyTagged: true,
+              data: activeTag,
+            },
+            { status: 409 }
+          );
+        }
+      }
     }
 
     let graduateName: string | undefined;

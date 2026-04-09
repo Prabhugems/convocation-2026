@@ -302,6 +302,38 @@ export async function getTagByConvocationNumber(convNo: string): Promise<ApiResp
   return { success: true, data: tag };
 }
 
+// Lookup ALL tags by convocation number (detects duplicates)
+export async function getTagsByConvocationNumber(convNo: string): Promise<ApiResponse<RfidTag[]>> {
+  const normalized = convNo.toUpperCase().trim();
+  const matches: RfidTag[] = [];
+
+  // Search cache first
+  const mapResult = await getRfidTagMap();
+  if (mapResult.success && mapResult.data) {
+    for (const tag of mapResult.data.values()) {
+      if (tag.convocationNumber?.toUpperCase() === normalized) {
+        matches.push(tag);
+      }
+    }
+    if (matches.length > 0) {
+      return { success: true, data: matches };
+    }
+  }
+
+  // Direct Airtable lookup
+  const filterFormula = encodeURIComponent(`{Convocation Number}="${normalized}"`);
+  const response = await rfidAirtableFetch<{ records: AirtableRfidRecord[] }>(
+    `?filterByFormula=${filterFormula}`
+  );
+
+  if (!response.success || !response.data) {
+    return { success: false, error: response.error || 'Lookup failed' };
+  }
+
+  const tags = response.data.records.map(parseRfidRecord);
+  return { success: true, data: tags };
+}
+
 // Create a new RFID tag record
 export async function createRfidTag(tag: Omit<RfidTag, 'id'>): Promise<ApiResponse<RfidTag>> {
   // Check for duplicate EPC

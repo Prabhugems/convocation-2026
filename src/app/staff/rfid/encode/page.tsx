@@ -301,6 +301,10 @@ export default function RfidEncodePage() {
         .then(data => {
           if (!data.success) {
             setError(data.error || 'Failed to encode tag');
+            // If already tagged, reset EPC so operator can move to next
+            if (data.alreadyTagged) {
+              setEpc('');
+            }
             return;
           }
 
@@ -538,6 +542,9 @@ export default function RfidEncodePage() {
 
       if (!data.success) {
         setError(data.error || 'Failed to encode tag');
+        if (data.alreadyTagged) {
+          setEpc('');
+        }
         return;
       }
 
@@ -1035,9 +1042,26 @@ export default function RfidEncodePage() {
 
             {/* Error / Success Messages */}
             {error && (
-              <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg flex items-start gap-2">
-                <XCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-                <p className="text-sm text-red-300">{error}</p>
+              <div className={`mb-4 p-3 rounded-lg flex items-start gap-2 ${
+                error.includes('already tagged')
+                  ? 'bg-amber-500/20 border border-amber-500/50'
+                  : 'bg-red-500/10 border border-red-500/30'
+              }`}>
+                {error.includes('already tagged') ? (
+                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                ) : (
+                  <XCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <p className={`text-sm font-medium ${
+                    error.includes('already tagged') ? 'text-amber-300' : 'text-red-300'
+                  }`}>
+                    {error.includes('already tagged') ? '⚠️ ALREADY TAGGED' : error}
+                  </p>
+                  {error.includes('already tagged') && (
+                    <p className="text-sm text-amber-200/80 mt-1">{error}</p>
+                  )}
+                </div>
               </div>
             )}
 
