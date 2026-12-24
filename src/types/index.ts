@@ -42,7 +42,8 @@ export type StationId =
   | 'certificate-collection'
   | 'return-ho'
   | 'address-label'
-  | 'final-dispatch';
+  | 'final-dispatch'
+  | 'dispatch-india-post';
 
 export interface Station {
   id: StationId;
@@ -139,8 +140,16 @@ export interface AirtableRecord {
     'AMASI Number'?: number;
     'Category'?: string;
     'Tracking Number'?: string;
-    'DTDC Service available'?: string; // YES or NO
+    'DTDC Service available'?: string; // YES or NO (Master-FMAS)
+    'Service Available'?: string; // Yes or No (Master-MMAS's same-purpose field)
     'Form A'?: string; // Fillout form URL for address update
+    'Registered for AMASICON'?: boolean;
+    'AMASICON Last Checked'?: string;
+    'RTO'?: boolean; // checked when a dispatched certificate was returned by the courier
+    'reason for RTO'?: string; // Master-FMAS's RTO note field
+    'RTO Remarks'?: string; // Master-MMAS's RTO note field (same purpose, different name)
+    'old Tracking Number'?: string; // previous tracking number, preserved on resend
+    'DTDC Dispatch Email Sent'?: boolean; // set after the automated dispatch-notification email is sent
   };
 }
 
@@ -155,6 +164,12 @@ export interface AirtableGraduateData {
   trackingNumber?: string;
   dtdcAvailable?: boolean; // true if DTDC Service available = YES
   formAUrl?: string; // Fillout form URL for address update
+  airtableRecordId: string; // Airtable record id, e.g. "recXXXXXXXXXXXXXX" — needed to PATCH this exact record
+  airtableTableId: string; // which table (FMAS/MMAS table id) this record lives in — needed to PATCH the right table
+  rto?: boolean; // true if this certificate was returned by the courier and is pending resend
+  oldTrackingNumber?: string; // previous tracking number, preserved when a returned parcel is resent
+  reasonForRto?: string; // free-text note about the return (from 'reason for RTO' on FMAS, 'RTO Remarks' on MMAS)
+  dtdcDispatchEmailSent?: boolean; // true once the automated dispatch-notification email has been sent
 }
 
 export interface ApiResponse<T> {
@@ -188,7 +203,7 @@ export const CHECKIN_LIST_MAPPING: Record<string, StationId> = {
   'chk_p6NMnIGFZY8EAf1SMwIUmvA': 'return-ho',
   'chk_pDyuhvsdtTqBv1kfMVB3LxA': 'address-label',
   'chk_p1QwHGjQdVZXdWw2TRkhXWA': 'final-dispatch', // DTDC
-  'chk_pExuj2TOmyhsjP5mFWQuz1g': 'final-dispatch', // India Post
+  'chk_pExuj2TOmyhsjP5mFWQuz1g': 'dispatch-india-post', // India Post
 };
 
 export const STATION_CHECKIN_MAPPING: Record<StationId, string> = {
@@ -200,5 +215,6 @@ export const STATION_CHECKIN_MAPPING: Record<StationId, string> = {
   'certificate-collection': 'chk_pIn2aaw0MjiC2jdABMN1dsQ',
   'return-ho': 'chk_p6NMnIGFZY8EAf1SMwIUmvA',
   'address-label': 'chk_pDyuhvsdtTqBv1kfMVB3LxA',
-  'final-dispatch': 'chk_p1QwHGjQdVZXdWw2TRkhXWA',
+  'final-dispatch': 'chk_p1QwHGjQdVZXdWw2TRkhXWA', // DTDC
+  'dispatch-india-post': 'chk_pExuj2TOmyhsjP5mFWQuz1g', // India Post
 };

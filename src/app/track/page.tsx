@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import GlassCard from '@/components/GlassCard';
 import { Graduate, Address } from '@/types';
 import { stations } from '@/lib/stations';
@@ -102,6 +102,12 @@ export default function TrackPage() {
   const [addressLoading, setAddressLoading] = useState(false);
   const [showMobileGuide, setShowMobileGuide] = useState(false);
 
+  const lastSearchedQueryRef = useRef<string>('');
+  const idleSubmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resultResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchRequestIdRef = useRef(0);
+
   // Determine current step based on graduate status
   function getCurrentStep(): number {
     if (!graduate) return 0;
@@ -149,9 +155,9 @@ export default function TrackPage() {
     fetchAddress();
   }, [graduate?.convocationNumber]);
 
-  async function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    if (!query.trim()) return;
+  const performSearch = useCallback(async (searchQuery: string) => {
+    lastSearchedQueryRef.current = searchQuery;
+    const requestId = ++searchRequestIdRef.current;
 
     setLoading(true);
     setError(null);
@@ -162,8 +168,14 @@ export default function TrackPage() {
     setGraduate(null);
 
     try {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}`);
+      const response = await fetch(`/api/search?q=${encodeURIComponent(searchQuery)}`);
       const data = await response.json();
+
+      if (requestId !== searchRequestIdRef.current) {
+        // A newer search has started since this request was sent; discard
+        // this stale response so it can't overwrite fresher state.
+        return;
+      }
 
       if (data.success && data.data) {
         if (data.data.length === 1) {
@@ -180,11 +192,51 @@ export default function TrackPage() {
         }
       }
     } catch {
+      if (requestId !== searchRequestIdRef.current) {
+        return;
+      }
       setError('Network error. Please try again.');
     } finally {
-      setLoading(false);
+      if (requestId === searchRequestIdRef.current) {
+        setLoading(false);
+      }
     }
+  }, []);
+
+  async function handleSearch(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    await performSearch(trimmed);
   }
+
+  // Auto-submit 5s after the user stops typing/scanning into the search box,
+  // so an external scanner that doesn't send Enter still triggers a search.
+  useEffect(() => {
+    const trimmed = query.trim();
+
+    if (idleSubmitTimerRef.current) {
+      clearTimeout(idleSubmitTimerRef.current);
+      idleSubmitTimerRef.current = null;
+    }
+
+    if (trimmed.length < 3) {
+      return;
+    }
+
+    idleSubmitTimerRef.current = setTimeout(() => {
+      if (trimmed !== lastSearchedQueryRef.current) {
+        performSearch(trimmed);
+      }
+    }, 5000);
+
+    return () => {
+      if (idleSubmitTimerRef.current) {
+        clearTimeout(idleSubmitTimerRef.current);
+        idleSubmitTimerRef.current = null;
+      }
+    };
+  }, [query, performSearch]);
 
   function selectGraduate(g: Graduate) {
     setGraduate(g);
@@ -192,7 +244,8 @@ export default function TrackPage() {
     setSearchResults([]);
   }
 
-  function clearSearch() {
+  const clearSearch = useCallback(() => {
+    lastSearchedQueryRef.current = '';
     setQuery('');
     setGraduate(null);
     setSearchResults([]);
@@ -201,7 +254,56 @@ export default function TrackPage() {
     setSuggestions([]);
     setAddressData(null);
     setSearched(false);
-  }
+  }, []);
+
+  // Auto-reset back to a blank search box 12s after a result is shown,
+  // pausing the countdown while the visitor interacts with the page.
+  useEffect(() => {
+    if (!searched || loading) {
+      return;
+    }
+
+    function scheduleReset() {
+      if (resultResetTimerRef.current) {
+        clearTimeout(resultResetTimerRef.current);
+      }
+      resultResetTimerRef.current = setTimeout(() => {
+        clearSearch();
+        searchInputRef.current?.focus();
+      }, 12000);
+    }
+
+    function handleInteraction() {
+      scheduleReset();
+    }
+
+    scheduleReset();
+    window.addEventListener('click', handleInteraction);
+    window.addEventListener('keydown', handleInteraction);
+    // capture: true so this also catches scroll events on descendant
+    // elements (e.g. the scrollable "multiple matches" list), since scroll
+    // events don't bubble to window in the bubbling phase.
+    window.addEventListener('scroll', handleInteraction, { capture: true, passive: true });
+    window.addEventListener('wheel', handleInteraction, { passive: true });
+    window.addEventListener('touchstart', handleInteraction, { passive: true });
+    // focusin bubbles and catches most assistive-technology navigation that
+    // moves DOM focus (e.g. screen-reader browse-mode), which may otherwise
+    // generate none of the events above.
+    window.addEventListener('focusin', handleInteraction);
+
+    return () => {
+      if (resultResetTimerRef.current) {
+        clearTimeout(resultResetTimerRef.current);
+        resultResetTimerRef.current = null;
+      }
+      window.removeEventListener('click', handleInteraction);
+      window.removeEventListener('keydown', handleInteraction);
+      window.removeEventListener('scroll', handleInteraction, { capture: true });
+      window.removeEventListener('wheel', handleInteraction);
+      window.removeEventListener('touchstart', handleInteraction);
+      window.removeEventListener('focusin', handleInteraction);
+    };
+  }, [searched, loading, clearSearch]);
 
   function getStationStatus(stationId: string): 'completed' | 'pending' {
     if (!graduate) return 'pending';
@@ -387,6 +489,7 @@ export default function TrackPage() {
               <div className="relative flex-1">
                 <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}

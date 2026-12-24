@@ -3,9 +3,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import GlassCard from '@/components/GlassCard';
-import UniversalScanner, { SearchInputType } from '@/components/UniversalScanner';
+import UniversalScanner, { SearchInputType, UniversalScannerHandle } from '@/components/UniversalScanner';
 import StatusBadge from '@/components/StatusBadge';
-import { Sticker3x2, Badge4x6, AddressLabel4x6, AddressLabelData, printElement, printSticker3x2, printAddressLabel4x6 } from '@/components/PrintTemplates';
+import { Sticker3x2, Badge4x6, AddressLabel4x6, AddressLabelData, printElement, printSticker3x2, printAddressLabel4x6, printBadge4x6 } from '@/components/PrintTemplates';
 import { printBadge4x6PDF, generateQRDataUrl } from '@/lib/pdfPrint';
 import { stations, getStation } from '@/lib/stations';
 import { Graduate, StationId, Address, AirtableGraduateData } from '@/types';
@@ -82,6 +82,12 @@ export default function StationPage() {
   const [dispatchMethod, setDispatchMethod] = useState<'DTDC' | 'India Post'>('DTDC');
   const [address, setAddress] = useState<Address | null>(null);
   const [airtableData, setAirtableData] = useState<AirtableGraduateData | null>(null);
+  // Which convocation number `address`/`airtableData` actually belong to.
+  // Printing (and the on-screen address panel) must never trust those two
+  // state values on their own — only when this tag matches the currently
+  // scanned graduate, so a stale fetch from a previous scan can never be
+  // paired with a different graduate's name/QR on a physical label.
+  const [addressOwnerConv, setAddressOwnerConv] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<Graduate[]>([]);
   const [showResults, setShowResults] = useState(false);
 
@@ -95,7 +101,52 @@ export default function StationPage() {
   // Animation state
   const [showSuccessAnimation, setShowSuccessAnimation] = useState(false);
 
+  // A specific scan's address-label data, locked together so a print action
+  // can never mix one graduate's name with another graduate's address/phone/
+  // tracking number if two scans happen close together.
+  type AddressLabelPrintSnapshot = {
+    graduate: Graduate;
+    address: Address;
+    airtableData: AirtableGraduateData;
+  };
+
+  // Confirmation dialog state for already-collected certificates
+  const [showCertificateConfirm, setShowCertificateConfirm] = useState(false);
+  const [pendingPrintSnapshot, setPendingPrintSnapshot] = useState<AddressLabelPrintSnapshot | null>(null);
+
+  // Auto-print (address-label station only): when enabled, the print dialog
+  // fires automatically once address data loads after a successful scan,
+  // skipping the manual Print click. Still routes through the
+  // certificate-already-collected confirmation instead of printing silently.
+  const [autoPrintEnabled, setAutoPrintEnabled] = useState(false);
+  // processGraduate is invoked through handleSearch, which is memoized with a
+  // dependency array that doesn't include autoPrintEnabled — so a plain
+  // closure read of the state there can be one toggle behind. Mirror it into
+  // a ref so processGraduate always sees the live value regardless of which
+  // stale closure called it.
+  const autoPrintEnabledRef = useRef(false);
+  useEffect(() => {
+    autoPrintEnabledRef.current = autoPrintEnabled;
+  }, [autoPrintEnabled]);
+
+  // Holds the exact address/tracking data fetched for the scan currently
+  // queued to auto-print. A ref (not state) because it's written and
+  // consumed as one atomic unit tied to autoPrintTick, never read as
+  // "whatever the page's current address/airtableData state happens to be"
+  // — that's what let two rapid scans cross-contaminate each other's labels.
+  const pendingAutoPrintRef = useRef<AddressLabelPrintSnapshot | null>(null);
+  const [autoPrintTick, setAutoPrintTick] = useState(0);
+
+  // Blocks a second scan from starting while one is still being processed.
+  // A ref (not the `loading` state) because the camera scanner's decode
+  // callback can hold a stale closure over an older handleSearch — which
+  // would read a stale (always-false) `loading` and never actually block
+  // concurrent scans. A ref's .current is always live regardless of which
+  // closure checks it.
+  const processingRef = useRef(false);
+
   const printRef = useRef<HTMLDivElement>(null);
+  const scannerRef = useRef<UniversalScannerHandle>(null);
 
   // Zebra printer direct print (legacy)
   const { printLabel, status: printStatus } = usePrinter();
@@ -104,6 +155,8 @@ export default function StationPage() {
   const browserPrint = useBrowserPrint();
   // Mobile/Network print (works from phone - no software needed)
   const mobilePrint = useMobilePrint();
+  // Native browser print (primary method for registration station 4x6 badges)
+  const [nativePrintState, setNativePrintState] = useState<'idle' | 'printing' | 'success' | 'error'>('idle');
   const [showPrinterSetup, setShowPrinterSetup] = useState(false);
 
   // Get the shareable station URL
@@ -131,15 +184,31 @@ export default function StationPage() {
           'return-ho': 'Dispatch to Head Office',
           'address-label': 'Address Label Printed',
           'final-dispatch': 'Dispatched DTDC',
+          'dispatch-india-post': 'Dispatched India Post',
         };
 
-        const listName = stationMapping[stationId];
-        const list = data.meta.checkinLists.find((l: { title: string }) => l.title === listName);
+        if (stationId === 'final-dispatch') {
+          // Final dispatch spans two Tito lists (DTDC + India Post) — combine both.
+          const lists = data.meta.checkinLists.filter((l: { title: string }) =>
+            l.title === 'Dispatched DTDC' || l.title === 'Dispatched India Post'
+          );
+          if (lists.length > 0) {
+            setStationStats({
+              checkedIn: lists.reduce((sum: number, l: { checked_in: number }) => sum + l.checked_in, 0),
+              total: lists[0].total,
+            });
+          } else if (data.data) {
+            setStationStats({ checkedIn: 0, total: data.data.totalGraduates });
+          }
+        } else {
+          const listName = stationMapping[stationId];
+          const list = data.meta.checkinLists.find((l: { title: string }) => l.title === listName);
 
-        if (list) {
-          setStationStats({ checkedIn: list.checked_in, total: list.total });
-        } else if (data.data) {
-          setStationStats({ checkedIn: 0, total: data.data.totalGraduates });
+          if (list) {
+            setStationStats({ checkedIn: list.checked_in, total: list.total });
+          } else if (data.data) {
+            setStationStats({ checkedIn: 0, total: data.data.totalGraduates });
+          }
         }
       }
       setLastSync(new Date());
@@ -175,6 +244,28 @@ export default function StationPage() {
     return () => clearInterval(interval);
   }, [fetchStationStats]);
 
+  // Load persisted auto-print preference (per-device, address-label station only)
+  useEffect(() => {
+    if (stationId !== 'address-label') return;
+    try {
+      setAutoPrintEnabled(localStorage.getItem('address-label-autoprint') === 'true');
+    } catch {
+      // localStorage unavailable — leave auto-print off
+    }
+  }, [stationId]);
+
+  const toggleAutoPrint = () => {
+    setAutoPrintEnabled(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('address-label-autoprint', String(next));
+      } catch {
+        // ignore persistence failure — toggle still works for this session
+      }
+      return next;
+    });
+  };
+
   useEffect(() => {
     if (result) {
       const timer = setTimeout(() => setResult(null), 5000);
@@ -183,11 +274,28 @@ export default function StationPage() {
   }, [result]);
 
   // Helper function to print 4x6 badge
-  // Uses Browser Print, Mobile Print, or falls back to jsPDF
+  // Registration tries native browser print, then Browser Print (Zebra SDK), then Mobile Print; other stations use jsPDF
   const handlePrintBadge4x6 = async (graduate: Graduate) => {
     // For registration station, try different print methods
     if (stationId === 'registration') {
-      // 1. Try Browser Print first (desktop with Zebra Browser Print software)
+      // 1. Try native browser print first - works with any installed printer/driver,
+      // no vendor software required. A native print dialog gives no JS success
+      // callback, so "did not throw" is treated as success (same convention
+      // usePrinter.ts already uses for this same function at other stations).
+      setNativePrintState('printing');
+      try {
+        printBadge4x6(graduate, printRef.current);
+        setNativePrintState('success');
+        setTimeout(() => setNativePrintState('idle'), 2000);
+        console.log('[Registration] Badge printed via native browser print');
+        return;
+      } catch (e) {
+        console.warn('[Registration] Native browser print failed, trying other methods', e);
+        setNativePrintState('error');
+        setTimeout(() => setNativePrintState('idle'), 2000);
+      }
+
+      // 2. Try Browser Print (desktop with Zebra Browser Print software)
       if (browserPrint.isRunning) {
         const success = await browserPrint.printBadge(graduate);
         if (success) {
@@ -197,7 +305,7 @@ export default function StationPage() {
         console.warn('[Registration] Browser Print failed, trying other methods');
       }
 
-      // 2. Try Mobile/Network Print - check localStorage directly
+      // 3. Try Mobile/Network Print - check localStorage directly
       let mobileSettings = null;
       try {
         const saved = localStorage.getItem('mobile-printer-settings');
@@ -243,8 +351,84 @@ export default function StationPage() {
     });
   };
 
+  // Print the 4x6 address label. address/airtableData are required
+  // parameters — deliberately NOT read from page state — so a print action
+  // always uses the exact data fetched for this specific graduate, and can
+  // never pick up another graduate's address/phone/tracking number if a
+  // second scan started before this one finished settling.
+  // Browser print only (no direct-ZPL path) — same native-print approach
+  // handlePrintBadge4x6 uses for registration, works with any installed
+  // printer/driver without vendor software.
+  const handlePrintAddressLabel4x6 = (
+    graduate: Graduate,
+    addressForLabel: Address,
+    airtableDataForLabel: AirtableGraduateData
+  ) => {
+    setNativePrintState('printing');
+    try {
+      printAddressLabel4x6(
+        {
+          name: graduate.name,
+          course: graduate.course,
+          convocationNumber: graduate.convocationNumber,
+          ticketSlug: graduate.ticketSlug,
+          registrationNumber: graduate.registrationNumber,
+          address: addressForLabel,
+          phone: airtableDataForLabel.mobile,
+          trackingNumber: airtableDataForLabel.trackingNumber,
+          dtdcAvailable: airtableDataForLabel.dtdcAvailable,
+        },
+        printRef.current
+      );
+      setNativePrintState('success');
+    } catch (e) {
+      console.warn('[Address Label] Print failed', e);
+      setNativePrintState('error');
+    } finally {
+      setTimeout(() => setNativePrintState('idle'), 2000);
+      // The hidden print iframe (and any OS print dialog) steals document
+      // focus. Bring it back to the search input so the next scan/keystroke
+      // is captured immediately — no click needed to resume scanning.
+      scannerRef.current?.focus();
+      setTimeout(() => scannerRef.current?.focus(), 300);
+    }
+  };
+
+  // Fire the print once a scan has queued one via pendingAutoPrintRef. Reads
+  // the locked-in snapshot for THAT scan, not whatever address/airtableData
+  // state currently holds — see the ref's own comment for why that matters.
+  useEffect(() => {
+    const pending = pendingAutoPrintRef.current;
+    if (!pending || stationId !== 'address-label') {
+      return;
+    }
+    pendingAutoPrintRef.current = null;
+
+    if (pending.graduate.status.finalDispatched) {
+      return;
+    }
+
+    if (pending.graduate.status.certificateCollected) {
+      setPendingPrintSnapshot(pending);
+      setShowCertificateConfirm(true);
+      return;
+    }
+
+    handlePrintAddressLabel4x6(pending.graduate, pending.address, pending.airtableData);
+  }, [autoPrintTick, stationId]);
+
   // Process a graduate at this station
   const processGraduate = async (graduate: Graduate) => {
+    // Ref-based guard (see processingRef's own comment) so an overlapping
+    // scan — even one arriving through a stale closure that bypasses the
+    // `loading` state check — can never interleave with this one's
+    // check-in/address-fetch and corrupt which data belongs to whom.
+    if (processingRef.current) {
+      console.warn('[processGraduate] Already processing a scan — ignoring', graduate.name);
+      return;
+    }
+    processingRef.current = true;
+
     setLoading(true);
     setResult(null);
     setShowResults(false);
@@ -287,15 +471,29 @@ export default function StationPage() {
         // Refresh stats after successful scan
         fetchStationStats();
 
-        // Fetch address data for address-label station (no auto-print — RFID handles printing)
+        // Fetch address data for address-label station, then optionally auto-print
+        // (RFID desktop-reader stations have their own separate auto-print path).
         if (stationId === 'address-label' && data.data) {
           const convNum = data.data.convocationNumber || graduate.convocationNumber;
           if (convNum) {
-            const addrResponse = await fetch(`/api/airtable/address?registrationNumber=${convNum}&fullData=true`);
+            const addrResponse = await fetch(`/api/airtable/address?registrationNumber=${convNum}&fullData=true&refresh=true`);
             const addrData = await addrResponse.json();
             if (addrData.success && addrData.data) {
               setAirtableData(addrData.data);
               setAddress(addrData.data.address);
+              setAddressOwnerConv(convNum);
+              if (autoPrintEnabledRef.current) {
+                // Snapshot exactly this scan's graduate + address + tracking
+                // data together — the auto-print effect prints from this,
+                // not from address/airtableData state, so it can't be
+                // clobbered by whatever the next scan does in the meantime.
+                pendingAutoPrintRef.current = {
+                  graduate: data.data,
+                  address: addrData.data.address,
+                  airtableData: addrData.data,
+                };
+                setAutoPrintTick(t => t + 1);
+              }
             }
           }
         }
@@ -312,6 +510,29 @@ export default function StationPage() {
         if (data.data) {
           setLastScanned(data.data);
         }
+
+        // A blocked/duplicate scan (already dispatched, already scanned at
+        // this station, etc.) must never leave the PREVIOUS graduate's
+        // address/tracking data on screen looking like it belongs to this
+        // one. Clear it immediately, then — for address-label — fetch this
+        // graduate's own real address so the panel (and any subsequent
+        // print, once the ownership tag matches) reflects them, not leftover
+        // state from whoever was scanned before.
+        setAddress(null);
+        setAirtableData(null);
+        setAddressOwnerConv(null);
+        if (stationId === 'address-label' && data.data) {
+          const convNum = data.data.convocationNumber || graduate.convocationNumber;
+          if (convNum) {
+            const addrResponse = await fetch(`/api/airtable/address?registrationNumber=${convNum}&fullData=true&refresh=true`);
+            const addrData = await addrResponse.json();
+            if (addrData.success && addrData.data) {
+              setAirtableData(addrData.data);
+              setAddress(addrData.data.address);
+              setAddressOwnerConv(convNum);
+            }
+          }
+        }
       }
     } catch (error) {
       console.error('[processGraduate] Error:', error);
@@ -321,6 +542,7 @@ export default function StationPage() {
       });
     } finally {
       setLoading(false);
+      processingRef.current = false;
     }
   };
 
@@ -598,6 +820,72 @@ export default function StationPage() {
         </div>
       )}
 
+      {/* Certificate Already Collected Confirmation Dialog */}
+      {showCertificateConfirm && pendingPrintSnapshot && (() => {
+        const collectionScan = pendingPrintSnapshot.graduate.scans?.find(
+          (s) => s.station === 'certificate-collection'
+        );
+        const collectionDate = collectionScan
+          ? new Date(collectionScan.timestamp).toLocaleDateString()
+          : null;
+
+        return (
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+            <div className="bg-slate-800 rounded-xl border border-slate-700 p-6 max-w-md w-full">
+              <div className="flex items-center gap-3 mb-4">
+                <AlertTriangle className="w-6 h-6 text-amber-400" />
+                <h3 className="text-lg font-semibold text-white">Certificate Already Collected</h3>
+              </div>
+
+              <div className="space-y-2 mb-6 p-4 bg-slate-900/50 rounded-lg">
+                <div className="flex justify-between text-sm">
+                  <span className="text-slate-400">Graduate:</span>
+                  <span className="text-white">Dr. {pendingPrintSnapshot.graduate.name}</span>
+                </div>
+                {collectionDate && (
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-400">Collected:</span>
+                    <span className="text-amber-300">{collectionDate}</span>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-sm text-slate-300 mb-6">
+                This graduate has already collected their certificate in person. Do you still want to print a mailing label?
+              </p>
+
+              <div className="flex gap-3">
+                <button
+                  onClick={() => {
+                    setShowCertificateConfirm(false);
+                    setPendingPrintSnapshot(null);
+                  }}
+                  className="flex-1 py-2.5 px-4 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors text-white font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    setShowCertificateConfirm(false);
+                    if (pendingPrintSnapshot) {
+                      handlePrintAddressLabel4x6(
+                        pendingPrintSnapshot.graduate,
+                        pendingPrintSnapshot.address,
+                        pendingPrintSnapshot.airtableData
+                      );
+                    }
+                    setPendingPrintSnapshot(null);
+                  }}
+                  className="flex-1 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors text-white font-medium"
+                >
+                  Print Label
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Money Alerts */}
       {(station.collectMoney || station.refundMoney) && (
         <div className="mb-8">
@@ -645,11 +933,38 @@ export default function StationPage() {
             </div>
 
             <UniversalScanner
+              ref={scannerRef}
               onSearch={handleSearch}
               onError={(error) => console.log('[Station] Scanner error:', error)}
               loading={loading}
               placeholder="Name, Conv. No, Mobile, or scan QR/Barcode"
             />
+
+            {stationId === 'address-label' && (
+              <div className="mt-4 flex items-center justify-between gap-4 p-3 bg-white/5 rounded-xl border border-white/10">
+                <div>
+                  <p className="text-white text-sm font-medium">Auto-print label</p>
+                  <p className="text-white/40 text-xs mt-0.5">
+                    Opens the print dialog automatically after each successful scan — no need to tap Print
+                  </p>
+                </div>
+                <button
+                  onClick={toggleAutoPrint}
+                  role="switch"
+                  aria-checked={autoPrintEnabled}
+                  aria-label="Toggle auto-print"
+                  className={`relative w-12 h-7 shrink-0 rounded-full transition-colors ${
+                    autoPrintEnabled ? 'bg-blue-500' : 'bg-white/20'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform ${
+                      autoPrintEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
           </GlassCard>
 
           {/* Print Status - Registration Station Only */}
@@ -905,28 +1220,69 @@ export default function StationPage() {
                   {station.printType && lastScanned && (() => {
                     // Determine current print state based on print method
                     const currentPrintState = stationId === 'registration'
-                      ? (browserPrint.state === 'printing' || mobilePrint.state === 'printing'
+                      ? (nativePrintState === 'printing' || browserPrint.state === 'printing' || mobilePrint.state === 'printing'
                         ? 'printing'
-                        : browserPrint.state === 'success' || mobilePrint.state === 'success'
+                        : nativePrintState === 'success' || browserPrint.state === 'success' || mobilePrint.state === 'success'
                         ? 'success'
-                        : browserPrint.state === 'error' || mobilePrint.state === 'error'
+                        : nativePrintState === 'error' || browserPrint.state === 'error' || mobilePrint.state === 'error'
                         ? 'error'
                         : 'idle')
+                      : stationId === 'address-label'
+                      ? nativePrintState
                       : printStatus;
+
+                    // Only ever true when `address`/`airtableData` were
+                    // fetched for THIS exact graduate — never trust them on
+                    // their own, since they're page-level state that a
+                    // previous scan (successful or blocked) could have set.
+                    // This is what stops a name/QR from ever being paired
+                    // with a different person's address on a printed label.
+                    const addressMatchesScanned = !!(
+                      address &&
+                      airtableData &&
+                      addressOwnerConv === lastScanned.convocationNumber
+                    );
+
+                    // Already-dispatched / no-verified-address block this button from
+                    // ever actually printing (see `disabled` below). It must look
+                    // visibly inert too — not just be functionally blocked — so
+                    // staff scanning fast at a live event don't mistake it for a
+                    // normal clickable Print button.
+                    const alreadyDispatchedBlock =
+                      station.printType === '4x6-label' && lastScanned.status.finalDispatched;
+                    const noAddressBlock =
+                      station.printType === '4x6-label' &&
+                      !alreadyDispatchedBlock &&
+                      !addressMatchesScanned;
+                    const isBlocked = alreadyDispatchedBlock || noAddressBlock;
 
                     return (
                       <button
                         onClick={async () => {
                           if (station.printType === '4x6-badge') {
                             await handlePrintBadge4x6(lastScanned);
+                          } else if (station.printType === '4x6-label') {
+                            if (!address || !airtableData || addressOwnerConv !== lastScanned.convocationNumber) {
+                              console.warn('[Address Label] No verified address data for this graduate — cannot print');
+                              setNativePrintState('error');
+                              setTimeout(() => setNativePrintState('idle'), 2000);
+                              return;
+                            }
+                            if (lastScanned.status.certificateCollected) {
+                              setPendingPrintSnapshot({ graduate: lastScanned, address, airtableData });
+                              setShowCertificateConfirm(true);
+                              return;
+                            }
+                            handlePrintAddressLabel4x6(lastScanned, address, airtableData);
                           } else {
-                            const printType = station.printType === '3x2-sticker' ? 'packing' : 'badge';
-                            printLabel(lastScanned, printType, printRef.current);
+                            printLabel(lastScanned, 'packing', printRef.current);
                           }
                         }}
-                        disabled={currentPrintState === 'printing'}
+                        disabled={currentPrintState === 'printing' || isBlocked}
                         className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-white text-sm transition-all ${
-                          currentPrintState === 'printing'
+                          isBlocked
+                            ? 'bg-white/5 text-white/40 cursor-not-allowed'
+                            : currentPrintState === 'printing'
                             ? 'bg-blue-500/30 cursor-wait'
                             : currentPrintState === 'success'
                             ? 'bg-green-500/30'
@@ -935,7 +1291,9 @@ export default function StationPage() {
                             : 'bg-white/10 hover:bg-white/20'
                         }`}
                       >
-                        {currentPrintState === 'printing' ? (
+                        {isBlocked ? (
+                          <XCircle className="w-4 h-4" />
+                        ) : currentPrintState === 'printing' ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
                         ) : currentPrintState === 'success' ? (
                           <Check className="w-4 h-4 text-green-400" />
@@ -944,7 +1302,11 @@ export default function StationPage() {
                         ) : (
                           <Printer className="w-4 h-4" />
                         )}
-                        {currentPrintState === 'printing'
+                        {alreadyDispatchedBlock
+                          ? 'Already Sent'
+                          : noAddressBlock
+                          ? 'No Address'
+                          : currentPrintState === 'printing'
                           ? 'Printing...'
                           : currentPrintState === 'success'
                           ? 'Printed!'
@@ -1049,8 +1411,42 @@ export default function StationPage() {
             </GlassCard>
           )}
 
-          {/* Address Display for Address Label Station */}
-          {stationId === 'address-label' && address && lastScanned && (
+          {/* Already Dispatched Warning - hard block, no override in the UI.
+              Shown at both stations that touch dispatch: Address Label (where
+              it disables the Print button above) and Final Dispatch (where the
+              server has already rejected the check-in and this card explains
+              why, since the result banner above auto-dismisses after 5s). */}
+          {(stationId === 'address-label' || stationId === 'final-dispatch') &&
+            lastScanned &&
+            lastScanned.status.finalDispatched && (
+              <GlassCard className="p-6 border-2 border-red-500/50 bg-red-500/10">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="w-6 h-6 text-red-400 shrink-0" />
+                  <div>
+                    <p className="font-semibold text-red-400">Already Dispatched</p>
+                    <p className="text-white/70 text-sm mt-1">
+                      {lastScanned.trackingNumber
+                        ? `Tracking ${lastScanned.trackingNumber}${
+                            lastScanned.dispatchMethod ? ` (${lastScanned.dispatchMethod})` : ''
+                          }. `
+                        : ''}
+                      Cannot create a duplicate dispatch record. If this parcel was returned by the
+                      courier, use &quot;Mark as Returned&quot; in Admin to allow a resend with a new
+                      tracking number.
+                    </p>
+                  </div>
+                </div>
+              </GlassCard>
+            )}
+
+          {/* Address Display for Address Label Station. Gated on
+              addressOwnerConv matching the currently scanned graduate so
+              this can never show a previous graduate's leftover address
+              next to the current graduate's name. */}
+          {stationId === 'address-label' &&
+            address &&
+            lastScanned &&
+            addressOwnerConv === lastScanned.convocationNumber && (
             <GlassCard className="p-6">
               <h3 className="font-semibold text-white mb-4 flex items-center gap-2">
                 <MapPin className="w-5 h-5 text-blue-400" />

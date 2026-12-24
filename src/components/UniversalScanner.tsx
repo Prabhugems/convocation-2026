@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, forwardRef, useImperativeHandle } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats, CameraDevice } from 'html5-qrcode';
 import {
   Camera,
@@ -22,6 +22,12 @@ interface UniversalScannerProps {
   className?: string;
   placeholder?: string;
   loading?: boolean;
+}
+
+// Lets a parent (e.g. after a print action steals focus) put the cursor
+// back in the search field so the next scan/keystroke is captured again.
+export interface UniversalScannerHandle {
+  focus: () => void;
 }
 
 export type SearchInputType =
@@ -58,6 +64,14 @@ export function detectInputType(input: string): SearchInputType {
   }
 
   if (/^\d{2,3}[a-zA-Z]{2,4}\d{3,5}$/i.test(trimmed)) {
+    return 'convocation_number';
+  }
+
+  // MMAS convocation numbers are letters-first (e.g. MHPB1018, MHER1001) —
+  // the opposite order from FMAS's digits-first format above. Without this,
+  // they fall through to 'unknown', which is still searchable but misses
+  // the barcode-scanner no-Enter auto-submit path (see autoSubmitTypes).
+  if (/^[a-zA-Z]{2,4}\d{3,5}$/i.test(trimmed)) {
     return 'convocation_number';
   }
 
@@ -142,13 +156,13 @@ function getCameraType(camera: CameraDevice): 'back' | 'front' | 'external' | 'v
   return 'other';
 }
 
-export default function UniversalScanner({
+const UniversalScanner = forwardRef<UniversalScannerHandle, UniversalScannerProps>(function UniversalScanner({
   onSearch,
   onError,
   className = '',
   placeholder = 'Enter Name, Conv. No, Mobile, or scan QR/Barcode',
   loading = false,
-}: UniversalScannerProps) {
+}, ref) {
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('idle');
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<string>('');
@@ -168,6 +182,16 @@ export default function UniversalScanner({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const barcodeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // Tracks keystroke timestamps in the visible search input so we can tell a
+  // hardware scanner's burst-typed input (e.g. a Zebra DS2208 with no CR/Enter
+  // suffix configured) apart from a human typing a name, and auto-submit the
+  // former without waiting for an Enter keystroke that may never come.
+  const inputKeystrokeTimesRef = useRef<number[]>([]);
+  const inputAutoSubmitTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+  }), []);
 
   // Load saved camera preference
   useEffect(() => {
@@ -466,6 +490,11 @@ export default function UniversalScanner({
     }
 
     setSearchInput('');
+    inputKeystrokeTimesRef.current = [];
+    if (inputAutoSubmitTimeoutRef.current) {
+      clearTimeout(inputAutoSubmitTimeoutRef.current);
+      inputAutoSubmitTimeoutRef.current = null;
+    }
   }, [searchInput, loading, onSearch]);
 
   // External barcode scanner support (keyboard input)
@@ -515,6 +544,9 @@ export default function UniversalScanner({
   useEffect(() => {
     return () => {
       stopScanner();
+      if (inputAutoSubmitTimeoutRef.current) {
+        clearTimeout(inputAutoSubmitTimeoutRef.current);
+      }
     };
   }, [stopScanner]);
 
@@ -765,6 +797,54 @@ export default function UniversalScanner({
               if ((trimmed.length === 24 || trimmed.length === 32) && /^[0-9A-Fa-f]+$/.test(trimmed)) {
                 onSearch(trimmed, 'rfid_epc');
                 setSearchInput('');
+                return;
+              }
+
+              // Hardware barcode scanners (e.g. Zebra DS2208) fire this
+              // onChange with a full burst of characters far faster than any
+              // human can type. If the scanner isn't configured to send a
+              // trailing Enter/CR suffix, the form never auto-submits and the
+              // operator has to press Enter manually every time. Detect that
+              // burst pattern by keystroke timing and auto-submit after a
+              // short pause, independent of whether Enter ever arrives.
+              const now = Date.now();
+              if (val.length === 0) {
+                inputKeystrokeTimesRef.current = [];
+              } else {
+                inputKeystrokeTimesRef.current.push(now);
+              }
+
+              if (inputAutoSubmitTimeoutRef.current) {
+                clearTimeout(inputAutoSubmitTimeoutRef.current);
+                inputAutoSubmitTimeoutRef.current = null;
+              }
+
+              if (trimmed.length >= 3) {
+                inputAutoSubmitTimeoutRef.current = setTimeout(() => {
+                  const times = inputKeystrokeTimesRef.current;
+                  if (times.length < 3) return;
+                  const span = times[times.length - 1] - times[0];
+                  const avgIntervalMs = span / (times.length - 1);
+                  const scannerLike = avgIntervalMs < 30;
+                  const type = detectInputType(trimmed);
+                  const autoSubmitTypes: SearchInputType[] = [
+                    'convocation_number',
+                    'reference',
+                    'barcode',
+                    'tito_ticket_id',
+                    'tito_url',
+                  ];
+                  if (scannerLike && autoSubmitTypes.includes(type)) {
+                    if (type === 'tito_url') {
+                      const ticketId = extractTicketFromUrl(trimmed);
+                      onSearch(ticketId || trimmed, ticketId ? 'tito_ticket_id' : type);
+                    } else {
+                      onSearch(trimmed, type);
+                    }
+                    setSearchInput('');
+                    inputKeystrokeTimesRef.current = [];
+                  }
+                }, 150);
               }
             }}
             placeholder={placeholder}
@@ -804,4 +884,8 @@ export default function UniversalScanner({
       )}
     </div>
   );
-}
+});
+
+UniversalScanner.displayName = 'UniversalScanner';
+
+export default UniversalScanner;

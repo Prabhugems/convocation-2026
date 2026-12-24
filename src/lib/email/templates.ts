@@ -6,7 +6,9 @@ export type EmailTemplateType =
   | 'CERTIFICATE_READY_NOT_ATTENDING'
   | 'DISPATCHED_COURIER'
   | 'CERTIFICATE_COLLECTED'
-  | 'CERTIFICATE_DELIVERED';
+  | 'CERTIFICATE_DELIVERED'
+  | 'DTDC_DISPATCH_NOTIFICATION'
+  | 'ADDRESS_REQUEST';
 
 // Template data interfaces
 export interface CertificateReadyAttendingData {
@@ -43,6 +45,28 @@ export interface DispatchedCourierData {
   };
 }
 
+export interface DtdcDispatchData {
+  name: string;
+  convocationNumber: string;
+  course: string;
+  trackingNumber: string;
+  dispatchDate: string; // pre-formatted, e.g. "17.09.2026"
+  address: {
+    line1: string;
+    line2?: string;
+    city: string;
+    state: string;
+    pincode: string;
+  };
+}
+
+export interface AddressRequestData {
+  name: string;
+  convocationNumber: string;
+  course: string;
+  formUrl: string;
+}
+
 export interface CertificateCollectedData {
   name: string;
   convocationNumber: string;
@@ -64,6 +88,14 @@ export interface CertificateDeliveredData {
     state: string;
     pincode: string;
   };
+}
+
+// MMAS convocation numbers are letters-first (e.g. MHPB1018, MHER1001),
+// the opposite order from FMAS's digits-first format (e.g. 125AEC1038) —
+// same distinction UniversalScanner's detectInputType uses. Used so these
+// certificate emails say the right cohort instead of always "FMAS".
+function certificateLabel(convocationNumber: string): 'FMAS' | 'MMAS' {
+  return /^[a-zA-Z]{2,4}\d{3,5}$/.test(convocationNumber.trim()) ? 'MMAS' : 'FMAS';
 }
 
 // Common email wrapper
@@ -512,8 +544,103 @@ export function dispatchedCourier(data: DispatchedCourierData): { subject: strin
   };
 }
 
+// Renders one label/value row as an HTML table row with inline styles.
+// The rest of this file's label/value pairs use a flexbox `.info-row`
+// class, but flexbox is unreliably supported in email clients (Gmail in
+// particular) — it silently collapses, running the label and value
+// together with no gap. Tables with inline styles are the actually
+// portable way to lay out rows in HTML email.
+function dtdcInfoRow(label: string, value: string, isLast = false): string {
+  const borderStyle = isLast ? '' : 'border-bottom: 1px solid #e2e8f0;';
+  return `
+    <tr>
+      <td style="padding: 8px 0; ${borderStyle} color: #64748b; font-size: 14px; text-align: left;">${label}</td>
+      <td style="padding: 8px 0; ${borderStyle} color: #1e293b; font-weight: 600; font-size: 14px; text-align: right;">${value}</td>
+    </tr>
+  `;
+}
+
+// Template: DTDC Dispatch Notification (automated, sent right after address-label scan)
+export function dtdcDispatchNotification(data: DtdcDispatchData): { subject: string; html: string } {
+  const certLabel = certificateLabel(data.convocationNumber);
+  const content = `
+    <div class="header">
+      <h1>Convocation 2026</h1>
+      <p>AMASI Certificate Management</p>
+    </div>
+    <div class="content">
+      <p class="greeting">Dear Dr. ${data.name},</p>
+
+      <p>Greetings from AMASI!</p>
+
+      <p>We are pleased to inform you that your <strong>${certLabel} Certificate</strong> has been dispatched today via <strong>DTDC Courier Services</strong>.</p>
+
+      <div class="info-box">
+        <h4 style="margin: 0 0 12px; color: #1e3a8a;">Dispatch Details</h4>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse: collapse;">
+          ${dtdcInfoRow('Tracking Number', data.trackingNumber)}
+          ${dtdcInfoRow('Courier Service', 'DTDC')}
+          ${dtdcInfoRow('Dispatch Date', data.dispatchDate)}
+          ${dtdcInfoRow('Expected Delivery', '10-15 business days', true)}
+        </table>
+      </div>
+
+      <div class="info-box">
+        <h4 style="margin: 0 0 12px; color: #1e3a8a;">Your Address</h4>
+        <p style="margin: 0; color: #334155;">
+          ${data.address.line1}<br>
+          ${data.address.line2 ? `${data.address.line2}<br>` : ''}
+          ${data.address.city}, ${data.address.state}<br>
+          <strong>${data.address.pincode}</strong>
+        </p>
+      </div>
+
+      <div class="highlight-box">
+        <h3>⚠️ Critical: Do Not Accept If Folded Or Damaged</h3>
+        <p>We have specifically instructed the courier service to handle your certificate with care and <strong>NOT to fold</strong> the package during transit. Your certificate should arrive in pristine condition.</p>
+      </div>
+
+      <h4 style="color: #1e3a8a; margin: 24px 0 12px;">What to do upon delivery:</h4>
+      <ol style="color: #334155; padding-left: 20px; margin: 0 0 24px;">
+        <li style="margin-bottom: 8px;"><strong>Inspect the package</strong> before accepting delivery</li>
+        <li style="margin-bottom: 8px;"><strong>Check</strong> that the certificate is not folded, bent, or damaged</li>
+        <li style="margin-bottom: 8px;"><strong>Accept delivery only if</strong> the certificate is in perfect condition</li>
+        <li style="margin-bottom: 8px;"><strong>Refuse delivery if</strong> you notice any folding, creasing, or damage</li>
+        <li style="margin-bottom: 0;"><strong>Contact us immediately</strong> if you refuse delivery due to damage</li>
+      </ol>
+
+      <p style="text-align: center;">
+        <a href="https://www.dtdc.com/track-your-shipment/" class="button">Track Your Certificate</a>
+      </p>
+
+      <p style="text-align: center; color: #64748b; font-size: 13px; margin-top: -12px;">
+        Enter your tracking number (<strong>${data.trackingNumber}</strong>) as the Shipment Number on the DTDC page.
+      </p>
+
+      <p>If you encounter any issues with delivery or need to refuse a damaged certificate, please contact us immediately at <a href="mailto:amasi.india@gmail.com">amasi.india@gmail.com</a>.</p>
+
+      <p>Congratulations once again on achieving your ${certLabel} certification!</p>
+
+      <p>Best regards,<br><strong>AMASI Office</strong></p>
+    </div>
+    <div class="footer">
+      <p>Association of Minimal Access Surgeons of India</p>
+      <p>Email: <a href="mailto:amasi.india@gmail.com">amasi.india@gmail.com</a></p>
+      <p style="color: #94a3b8; font-size: 11px; margin-top: 16px;">
+        This is an automated message. Please do not reply to this email.
+      </p>
+    </div>
+  `;
+
+  return {
+    subject: `Your ${certLabel} Certificate Has Been Dispatched via DTDC - Tracking: ${data.trackingNumber}`,
+    html: emailWrapper(content, `Dr. ${data.name}, your ${certLabel} certificate has been dispatched via DTDC. Tracking: ${data.trackingNumber}`),
+  };
+}
+
 // Template: Certificate Collected (In-Person)
 export function certificateCollected(data: CertificateCollectedData): { subject: string; html: string } {
+  const certLabel = certificateLabel(data.convocationNumber);
   const collectedByHtml = data.collectedBy ? `
     <div class="info-row">
       <span class="info-label">Collected By</span>
@@ -531,7 +658,7 @@ export function certificateCollected(data: CertificateCollectedData): { subject:
 
       <p>Greetings from AMASI!</p>
 
-      <p>We are pleased to confirm that your <strong>FMAS Certificate</strong> has been successfully collected.</p>
+      <p>We are pleased to confirm that your <strong>${certLabel} Certificate</strong> has been successfully collected.</p>
 
       <div class="tracking-box" style="background: #f0fdf4; border-color: #22c55e;">
         <h3 style="color: #166534;">✓ Collection Confirmed</h3>
@@ -560,7 +687,7 @@ export function certificateCollected(data: CertificateCollectedData): { subject:
         <p>Please keep your certificate safe. In case of any damage or loss, contact us for assistance.</p>
       </div>
 
-      <p>Congratulations once again on achieving your FMAS certification!</p>
+      <p>Congratulations once again on achieving your ${certLabel} certification!</p>
 
       <p>Best regards,<br><strong>AMASI Office</strong></p>
     </div>
@@ -568,19 +695,20 @@ export function certificateCollected(data: CertificateCollectedData): { subject:
       <p>Association of Minimal Access Surgeons of India</p>
       <p>Email: <a href="mailto:${config.contact.email}">${config.contact.email}</a></p>
       <p style="color: #94a3b8; font-size: 11px; margin-top: 16px;">
-        This is a confirmation email for your FMAS certificate collection.
+        This is a confirmation email for your ${certLabel} certificate collection.
       </p>
     </div>
   `;
 
   return {
-    subject: `Certificate Collection Confirmed - FMAS ${data.convocationNumber}`,
-    html: emailWrapper(content, `Dr. ${data.name}, your FMAS certificate collection has been confirmed.`),
+    subject: `Certificate Collection Confirmed - ${certLabel} ${data.convocationNumber}`,
+    html: emailWrapper(content, `Dr. ${data.name}, your ${certLabel} certificate collection has been confirmed.`),
   };
 }
 
 // Template: Certificate Delivered (Courier Delivery Confirmed)
 export function certificateDelivered(data: CertificateDeliveredData): { subject: string; html: string } {
+  const certLabel = certificateLabel(data.convocationNumber);
   const addressHtml = data.address ? `
     <div class="info-box">
       <h4 style="margin: 0 0 12px; color: #1e3a8a;">Delivered To</h4>
@@ -610,7 +738,7 @@ export function certificateDelivered(data: CertificateDeliveredData): { subject:
 
       <p>Greetings from AMASI!</p>
 
-      <p>We are pleased to inform you that your <strong>FMAS Certificate</strong> has been successfully delivered to your registered address.</p>
+      <p>We are pleased to inform you that your <strong>${certLabel} Certificate</strong> has been successfully delivered to your registered address.</p>
 
       <div class="tracking-box" style="background: #f0fdf4; border-color: #22c55e;">
         <h3 style="color: #166534;">✓ Delivery Confirmed</h3>
@@ -642,7 +770,7 @@ export function certificateDelivered(data: CertificateDeliveredData): { subject:
         <p style="color: #7f1d1d; font-size: 13px; margin-top: 12px;">No response within 48 hours will be considered as confirmation that the delivery is satisfactory and the certificate is in good condition.</p>
       </div>
 
-      <p>Congratulations once again on achieving your FMAS certification!</p>
+      <p>Congratulations once again on achieving your ${certLabel} certification!</p>
 
       <p>Best regards,<br><strong>AMASI Office</strong></p>
     </div>
@@ -650,21 +778,67 @@ export function certificateDelivered(data: CertificateDeliveredData): { subject:
       <p>Association of Minimal Access Surgeons of India</p>
       <p>Email: <a href="mailto:${config.contact.email}">${config.contact.email}</a></p>
       <p style="color: #94a3b8; font-size: 11px; margin-top: 16px;">
-        This is a confirmation email for your FMAS certificate delivery.
+        This is a confirmation email for your ${certLabel} certificate delivery.
       </p>
     </div>
   `;
 
   return {
-    subject: `Certificate Delivered Successfully - FMAS ${data.convocationNumber}`,
-    html: emailWrapper(content, `Dr. ${data.name}, your FMAS certificate has been delivered. Please report any issues within 48 hours.`),
+    subject: `Certificate Delivered Successfully - ${certLabel} ${data.convocationNumber}`,
+    html: emailWrapper(content, `Dr. ${data.name}, your ${certLabel} certificate has been delivered. Please report any issues within 48 hours.`),
+  };
+}
+
+// Template: Address Request (no address on file, needed before dispatch)
+export function addressRequest(data: AddressRequestData): { subject: string; html: string } {
+  const certLabel = certificateLabel(data.convocationNumber);
+  const content = `
+    <div class="header">
+      <h1>Convocation 2026</h1>
+      <p>AMASI Certificate Management</p>
+    </div>
+    <div class="content">
+      <p class="greeting">Dear Dr. ${data.name},</p>
+
+      <p>Congratulations on your achievement! We are ready to dispatch your <strong>${certLabel} Certificate</strong>, but we do not have a mailing address on file for you yet.</p>
+
+      <div class="info-box">
+        <div class="info-row">
+          <span class="info-label">Convocation Number</span>
+          <span class="info-value">${data.convocationNumber}</span>
+        </div>
+        <div class="info-row">
+          <span class="info-label">Course</span>
+          <span class="info-value">${data.course}</span>
+        </div>
+      </div>
+
+      <p>Please submit your complete address so we can courier your certificate to you as soon as possible.</p>
+
+      <p style="text-align: center;">
+        <a href="${data.formUrl}" class="button">Submit My Address</a>
+      </p>
+
+      <p style="font-size: 13px; color: #64748b;">If the button above doesn't work, copy and paste this link into your browser:<br>${data.formUrl}</p>
+
+      <p>Warm regards,<br><strong>AMASI Convocation Team</strong></p>
+    </div>
+    <div class="footer">
+      <p>Association of Minimal Access Surgeons of India</p>
+      <p>Email: <a href="mailto:${config.contact.email}">${config.contact.email}</a></p>
+    </div>
+  `;
+
+  return {
+    subject: `Action Required: Address Needed to Dispatch Your Certificate - ${data.convocationNumber}`,
+    html: emailWrapper(content, `Dr. ${data.name}, please submit your address so we can dispatch your certificate.`),
   };
 }
 
 // Get template by type
 export function getEmailTemplate(
   type: EmailTemplateType,
-  data: CertificateReadyAttendingData | CertificateReadyNotAttendingData | DispatchedCourierData | CertificateCollectedData | CertificateDeliveredData
+  data: CertificateReadyAttendingData | CertificateReadyNotAttendingData | DispatchedCourierData | CertificateCollectedData | CertificateDeliveredData | DtdcDispatchData | AddressRequestData
 ): { subject: string; html: string } {
   switch (type) {
     case 'CERTIFICATE_READY_ATTENDING':
@@ -677,6 +851,10 @@ export function getEmailTemplate(
       return certificateCollected(data as CertificateCollectedData);
     case 'CERTIFICATE_DELIVERED':
       return certificateDelivered(data as CertificateDeliveredData);
+    case 'DTDC_DISPATCH_NOTIFICATION':
+      return dtdcDispatchNotification(data as DtdcDispatchData);
+    case 'ADDRESS_REQUEST':
+      return addressRequest(data as AddressRequestData);
     default:
       throw new Error(`Unknown email template type: ${type}`);
   }
