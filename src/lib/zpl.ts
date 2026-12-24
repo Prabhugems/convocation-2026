@@ -134,13 +134,66 @@ function sanitizeZPL(text: string): string {
     .slice(0, 100); // Limit length
 }
 
+// Label printer keywords — used to find the right CUPS printer (not HP LaserJet)
+const LABEL_PRINTER_KEYWORDS = ['honeywell', 'zebra', 'barcode', '4barcode', 'zd230', 'zd420', 'pc42', 'tsc', 'godex', 'sato'];
+
+/**
+ * Find the best label printer from CUPS output
+ * Priority: env var > label printer by keyword > system default > first enabled
+ */
+function findLabelPrinter(lpstatOutput: string): string | null {
+  const lines = lpstatOutput.split('\n');
+
+  // 1. Environment variable override
+  const envPrinter = process.env.CUPS_PRINTER_NAME;
+  if (envPrinter) {
+    console.log(`[Print USB] Using env CUPS_PRINTER_NAME: ${envPrinter}`);
+    return envPrinter;
+  }
+
+  // 2. Find label printers by keyword (Honeywell, Zebra, 4BARCODE, etc.)
+  const enabledPrinters = lines
+    .filter(l => l.startsWith('printer ') && l.includes('enabled'))
+    .map(l => l.split(' ')[1]);
+
+  const labelPrinter = enabledPrinters.find(name =>
+    LABEL_PRINTER_KEYWORDS.some(kw => name.toLowerCase().includes(kw))
+  );
+
+  if (labelPrinter) {
+    console.log(`[Print USB] Found label printer: ${labelPrinter}`);
+    return labelPrinter;
+  }
+
+  // 3. Skip system default if it's a LaserJet/office printer — use first enabled
+  const defaultLine = lines.find(l => l.includes('system default destination:'));
+  if (defaultLine) {
+    const defaultName = defaultLine.split('system default destination:')[1].trim();
+    // Only use default if it looks like a label printer
+    if (LABEL_PRINTER_KEYWORDS.some(kw => defaultName.toLowerCase().includes(kw))) {
+      return defaultName;
+    }
+    console.log(`[Print USB] Skipping default printer (${defaultName}) — not a label printer`);
+  }
+
+  // 4. Fall back to first enabled printer (may not be correct)
+  if (enabledPrinters.length > 0) {
+    console.log(`[Print USB] Warning: no label printer found, using first enabled: ${enabledPrinters[0]}`);
+    return enabledPrinters[0];
+  }
+
+  return null;
+}
+
 /**
  * Send ZPL to USB-connected printer via CUPS (lp command)
  * Uses raw mode to send ZPL directly without driver processing
+ * Automatically finds the label printer (Honeywell, Zebra, etc.)
  */
 async function sendToPrinterUSB(
-  zplCode: string
-): Promise<{ success: boolean; error?: string }> {
+  zplCode: string,
+  cupsName?: string
+): Promise<{ success: boolean; error?: string; printerUsed?: string }> {
   const { exec } = await import('child_process');
 
   return new Promise((resolve) => {
@@ -151,41 +204,26 @@ async function sendToPrinterUSB(
         return;
       }
 
-      // Find the printer name from lpstat output (first enabled printer that isn't a generic one)
-      const lines = lpOut.split('\n');
-      let printerName = '';
-
-      // Check for system default first
-      const defaultLine = lines.find(l => l.includes('system default destination:'));
-      if (defaultLine) {
-        printerName = defaultLine.split('system default destination:')[1].trim();
-      }
-
-      // If no default, use first available printer
-      if (!printerName) {
-        const printerLine = lines.find(l => l.startsWith('printer ') && l.includes('enabled'));
-        if (printerLine) {
-          printerName = printerLine.split(' ')[1];
-        }
-      }
+      // Find the best label printer
+      const printerName = cupsName || findLabelPrinter(lpOut);
 
       if (!printerName) {
-        resolve({ success: false, error: 'No enabled USB printer found in CUPS' });
+        resolve({ success: false, error: 'No enabled label printer found in CUPS. Available printers: ' + lpOut });
         return;
       }
 
-      console.log(`[Print USB] Sending ZPL to CUPS printer: ${printerName}`);
+      console.log(`[Print USB] Sending ZPL to CUPS printer: ${printerName} (${zplCode.length} bytes)`);
 
       // Use lp with raw option to send ZPL directly
       const child = exec(
-        `lp -d ${printerName} -o raw`,
-        (err, stdout, stderr) => {
+        `lp -d "${printerName}" -o raw`,
+        (err, stdout) => {
           if (err) {
             console.error(`[Print USB] Error: ${err.message}`);
-            resolve({ success: false, error: `USB print error: ${err.message}` });
+            resolve({ success: false, error: `USB print error (${printerName}): ${err.message}` });
           } else {
-            console.log(`[Print USB] Success: ${stdout.trim()}`);
-            resolve({ success: true });
+            console.log(`[Print USB] Success: ${stdout.trim()} → ${printerName}`);
+            resolve({ success: true, printerUsed: printerName });
           }
         }
       );

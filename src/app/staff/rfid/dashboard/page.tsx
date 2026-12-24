@@ -684,7 +684,7 @@ export default function RfidDashboardPage() {
         {stats && (
           <>
             {/* Summary Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-8">
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-8 animate-stagger-1">
               <StatCard label="Total Tags" value={stats.totalTags} icon={<Radio className="w-5 h-5" />} color="text-slate-300" />
               <StatCard label="Graduate" value={stats.graduateTags} icon={<Tag className="w-5 h-5" />} color="text-blue-400" />
               <StatCard label="Boxes" value={stats.boxTags} icon={<Box className="w-5 h-5" />} color="text-amber-400" />
@@ -693,9 +693,9 @@ export default function RfidDashboardPage() {
               <StatCard label="Delivered" value={stats.delivered} icon={<CheckCircle className="w-5 h-5" />} color="text-green-400" />
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8 animate-stagger-2">
               {/* Station Breakdown */}
-              <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-5">
+              <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-5 hover:border-slate-600 transition-all duration-300">
                 <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
                   <Package className="w-5 h-5 text-cyan-400" />
                   Station Breakdown
@@ -722,35 +722,81 @@ export default function RfidDashboardPage() {
               </div>
 
               {/* Box Summary */}
-              <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-5">
+              <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-5 hover:border-slate-600 transition-all duration-300">
                 <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
                   <Box className="w-5 h-5 text-amber-400" />
                   Box Summary
                 </h3>
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="p-3 bg-slate-900/30 rounded-lg text-center">
-                      <p className="text-2xl font-bold text-amber-400">{stats.boxSummary.totalBoxes}</p>
-                      <p className="text-xs text-slate-400">Total Boxes</p>
+                  {/* Visual stats */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="group relative p-4 bg-gradient-to-br from-amber-500/10 to-amber-600/5 border border-amber-500/20 rounded-xl text-center overflow-hidden hover:border-amber-500/40 transition-all duration-300">
+                      <div className="absolute -top-3 -right-3 w-12 h-12 bg-amber-500/10 rounded-full group-hover:scale-150 transition-transform duration-500" />
+                      <Box className="w-5 h-5 text-amber-400 mx-auto mb-1.5" />
+                      <p className="text-2xl font-bold text-amber-400 animate-count-pop">{stats.boxSummary.totalBoxes}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Total Boxes</p>
                     </div>
-                    <div className="p-3 bg-slate-900/30 rounded-lg text-center">
-                      <p className="text-2xl font-bold text-blue-400">{stats.boxSummary.itemsInBoxes}</p>
-                      <p className="text-xs text-slate-400">Items in Boxes</p>
+                    <div className="group relative p-4 bg-gradient-to-br from-blue-500/10 to-blue-600/5 border border-blue-500/20 rounded-xl text-center overflow-hidden hover:border-blue-500/40 transition-all duration-300">
+                      <div className="absolute -top-3 -right-3 w-12 h-12 bg-blue-500/10 rounded-full group-hover:scale-150 transition-transform duration-500" />
+                      <Tag className="w-5 h-5 text-blue-400 mx-auto mb-1.5" />
+                      <p className="text-2xl font-bold text-blue-400 animate-count-pop">{stats.boxSummary.itemsInBoxes}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Items in Boxes</p>
                     </div>
                   </div>
 
+                  {/* Avg items per box */}
+                  {stats.boxSummary.totalBoxes > 0 && (
+                    <div className="flex items-center justify-between p-2.5 bg-slate-900/30 rounded-lg">
+                      <span className="text-xs text-slate-400">Avg. items/box</span>
+                      <span className="text-sm font-bold text-slate-200">
+                        {(stats.boxSummary.itemsInBoxes / stats.boxSummary.totalBoxes).toFixed(1)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Capacity bar */}
+                  {stats.boxSummary.totalBoxes > 0 && stats.graduateTags > 0 && (
+                    <div>
+                      <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                        <span>Boxed vs Total Tags</span>
+                        <span className="font-medium text-amber-400">
+                          {Math.round((stats.boxSummary.itemsInBoxes / stats.graduateTags) * 100)}%
+                        </span>
+                      </div>
+                      <div className="h-2 bg-slate-700/50 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-amber-500 to-amber-400 transition-all duration-1000 ease-out"
+                          style={{ width: `${Math.min(100, Math.round((stats.boxSummary.itemsInBoxes / stats.graduateTags) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Empty state */}
+                  {stats.boxSummary.totalBoxes === 0 && (
+                    <div className="py-3 text-center">
+                      <Box className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                      <p className="text-xs text-slate-500">No boxes encoded yet</p>
+                      <p className="text-[11px] text-slate-600 mt-0.5">Encode box tags on the Encode page</p>
+                    </div>
+                  )}
+
+                  {/* Divider */}
+                  <div className="h-px bg-slate-700/50" />
+
                   {/* Quick actions */}
                   <div className="space-y-2">
+                    <p className="text-[11px] text-slate-500 font-medium uppercase tracking-wide">Actions</p>
                     <button
                       onClick={() => prepareDispatch('dispatch')}
-                      className="w-full py-2.5 px-4 bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 rounded-lg text-sm text-purple-300 transition-colors flex items-center justify-center gap-2"
+                      className="w-full py-2.5 px-4 bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 rounded-lg text-sm text-purple-300 transition-all duration-200 flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98]"
                     >
                       <Truck className="w-4 h-4" />
                       Dispatch Tags
                     </button>
                     <button
                       onClick={() => prepareDispatch('handover')}
-                      className="w-full py-2.5 px-4 bg-green-600/20 hover:bg-green-600/30 border border-green-500/30 rounded-lg text-sm text-green-300 transition-colors flex items-center justify-center gap-2"
+                      className="w-full py-2.5 px-4 bg-green-600/20 hover:bg-green-600/30 border border-green-500/30 rounded-lg text-sm text-green-300 transition-all duration-200 flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98]"
                     >
                       <Send className="w-4 h-4" />
                       Handover Tags
@@ -1573,9 +1619,9 @@ function StatCard({
   color: string;
 }) {
   return (
-    <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-4">
-      <div className={`flex items-center gap-2 mb-2 ${color}`}>{icon}</div>
-      <p className="text-2xl font-bold">{value}</p>
+    <div className="group bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-4 hover:border-slate-600 transition-all duration-300 hover:scale-[1.03]">
+      <div className={`flex items-center gap-2 mb-2 ${color} group-hover:scale-110 transition-transform duration-300`}>{icon}</div>
+      <p className="text-2xl font-bold animate-count-pop">{value}</p>
       <p className="text-xs text-slate-400">{label}</p>
     </div>
   );

@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import GlassCard from '@/components/GlassCard';
-import { Search, HelpCircle, Calendar, MapPin, Clock, Sparkles, GraduationCap, ArrowRight, ChevronDown, Sun, Moon, Award, Users } from 'lucide-react';
+import { Search, HelpCircle, Calendar, MapPin, Clock, Sparkles, GraduationCap, ArrowRight, Sun, Moon, Award, Users, CheckCircle, Shirt, CreditCard, Camera, FileText, Navigation, ExternalLink } from 'lucide-react';
 
 interface TimeLeft {
   days: number;
@@ -46,6 +45,40 @@ function useCountdown(targetTimestamp: number): TimeLeft {
   return timeLeft;
 }
 
+function useScrollReveal() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => { if (entry.isIntersecting) setIsVisible(true); },
+      { threshold: 0.15, rootMargin: '0px 0px -40px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return { ref, isVisible };
+}
+
+const agendaItems = [
+  { time: '2:00 PM', title: 'Gown Distribution Begins', description: 'Collect your academic gown from the Gown Counter', icon: Shirt, color: 'purple' },
+  { time: '4:30 PM', title: 'Gown Distribution Closes', description: 'Last call for gown collection', icon: Clock, color: 'amber' },
+  { time: '5:00 PM', title: 'Reporting Time', description: 'All graduates to be seated in the hall', icon: Users, color: 'blue' },
+  { time: '5:15 PM', title: 'Registration Deadline', description: 'Registration counters close', icon: FileText, color: 'red' },
+  { time: '5:30 PM', title: 'Ceremony Begins', description: 'Convocation ceremony commences', icon: GraduationCap, color: 'green' },
+  { time: 'After', title: 'Certificate Collection', description: 'Collect certificate, return gown & get deposit refund', icon: Award, color: 'orange' },
+];
+
+const checklistItems = [
+  { icon: FileText, text: 'Photo ID (Aadhar / Passport / Driving License)', color: 'blue' },
+  { icon: CreditCard, text: '\u20B91,000 for gown (\u20B9500 rent + \u20B9500 refundable deposit)', color: 'green' },
+  { icon: Camera, text: 'Your digital badge (on phone or printed)', color: 'purple' },
+  { icon: Shirt, text: 'Formal attire (gown provided at venue)', color: 'amber' },
+];
+
 export default function Home() {
   const targetTimestamp = useMemo(() => CONVOCATION_DATE.getTime(), []);
   const timeLeft = useCountdown(targetTimestamp);
@@ -61,6 +94,10 @@ export default function Home() {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  const agenda = useScrollReveal();
+  const checklist = useScrollReveal();
+  const venue = useScrollReveal();
 
   // Persist theme to localStorage
   useEffect(() => {
@@ -148,7 +185,7 @@ export default function Home() {
 
         {/* Countdown Timer */}
         <div
-          className={`relative overflow-hidden rounded-3xl ${themeClasses.card} border p-8 md:p-10 mb-10 ${mounted ? 'animate-fade-in-up' : 'opacity-0'}`}
+          className={`relative overflow-hidden rounded-3xl animated-gradient-border ${themeClasses.card} border p-8 md:p-10 mb-10 ${mounted ? 'animate-fade-in-up' : 'opacity-0'}`}
           style={{ animationDelay: '400ms' }}
         >
           {/* Decorative gradient */}
@@ -289,9 +326,9 @@ export default function Home() {
           })}
         </div>
 
-        {/* Event Details */}
+        {/* Event Details - Compact */}
         <div
-          className={`relative overflow-hidden rounded-3xl ${themeClasses.card} border p-8 ${mounted ? 'animate-fade-in-up' : 'opacity-0'}`}
+          className={`relative overflow-hidden rounded-3xl ${themeClasses.card} border p-8 mb-10 ${mounted ? 'animate-fade-in-up' : 'opacity-0'}`}
           style={{ animationDelay: '900ms' }}
         >
           <h3 className={`text-xl font-bold mb-6 text-center ${themeClasses.text} flex items-center justify-center gap-2`}>
@@ -322,7 +359,7 @@ export default function Home() {
                 subtitle: 'Convention Center, Kolkata',
                 gradient: 'from-green-500/20 to-emerald-500/20'
               },
-            ].map((item, index) => {
+            ].map((item) => {
               const Icon = item.icon;
               const iconColors: Record<string, string> = {
                 blue: 'text-blue-400',
@@ -347,21 +384,168 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Scroll Indicator */}
-        <div className={`flex justify-center mt-8 ${mounted ? 'animate-fade-in' : 'opacity-0'}`} style={{ animationDelay: '1000ms' }}>
-          <div className={`flex flex-col items-center gap-2 ${themeClasses.textSubtle}`}>
-            <ChevronDown className="w-5 h-5 animate-bounce" />
+        {/* Day-of Schedule / Agenda */}
+        <div
+          ref={agenda.ref}
+          className={`relative overflow-hidden rounded-3xl ${themeClasses.card} border p-8 mb-10 transition-all duration-700 ${agenda.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}
+        >
+          <h3 className={`text-xl font-bold mb-2 text-center ${themeClasses.text} flex items-center justify-center gap-2`}>
+            <Clock className="w-5 h-5 text-purple-400" />
+            Day-of Schedule
+          </h3>
+          <p className={`text-center text-sm ${themeClasses.textMuted} mb-8`}>27th August 2026 — Plan your day</p>
+
+          <div className="relative">
+            {/* Timeline line */}
+            <div className={`absolute left-[23px] md:left-[27px] top-4 bottom-4 w-px ${theme === 'dark' ? 'bg-white/10' : 'bg-gray-200'}`} />
+
+            <div className="space-y-5">
+              {agendaItems.map((item, index) => {
+                const Icon = item.icon;
+                const colorMap: Record<string, { dot: string; bg: string; text: string }> = {
+                  purple: { dot: 'bg-purple-500', bg: 'bg-purple-500/10', text: 'text-purple-400' },
+                  amber: { dot: 'bg-amber-500', bg: 'bg-amber-500/10', text: 'text-amber-400' },
+                  blue: { dot: 'bg-blue-500', bg: 'bg-blue-500/10', text: 'text-blue-400' },
+                  red: { dot: 'bg-red-500', bg: 'bg-red-500/10', text: 'text-red-400' },
+                  green: { dot: 'bg-green-500', bg: 'bg-green-500/10', text: 'text-green-400' },
+                  orange: { dot: 'bg-orange-500', bg: 'bg-orange-500/10', text: 'text-orange-400' },
+                };
+                const c = colorMap[item.color];
+                return (
+                  <div
+                    key={index}
+                    className={`relative flex items-start gap-4 pl-2 group transition-all duration-500 ${agenda.isVisible ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-4'}`}
+                    style={{ transitionDelay: agenda.isVisible ? `${index * 80}ms` : '0ms' }}
+                  >
+                    {/* Timeline dot */}
+                    <div className={`relative z-10 w-3 h-3 md:w-3.5 md:h-3.5 rounded-full ${c.dot} mt-1.5 ring-4 ${theme === 'dark' ? 'ring-slate-800' : 'ring-white'} group-hover:scale-125 transition-transform duration-300`} />
+
+                    <div className={`flex-1 flex items-start gap-4 p-4 rounded-2xl ${themeClasses.eventCard} group-hover:scale-[1.01] transition-all duration-300`}>
+                      <div className={`w-10 h-10 rounded-xl ${c.bg} flex items-center justify-center shrink-0`}>
+                        <Icon className={`w-5 h-5 ${c.text}`} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-3 flex-wrap">
+                          <span className={`text-xs font-bold uppercase tracking-wider ${c.text} ${theme === 'dark' ? 'bg-white/5' : 'bg-gray-100'} px-2 py-0.5 rounded-md`}>{item.time}</span>
+                          <h4 className={`font-semibold ${themeClasses.text}`}>{item.title}</h4>
+                        </div>
+                        <p className={`text-sm mt-1 ${themeClasses.textMuted}`}>{item.description}</p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* What to Bring Checklist */}
+        <div
+          ref={checklist.ref}
+          className={`relative overflow-hidden rounded-3xl ${themeClasses.card} border p-8 mb-10 transition-all duration-700 ${checklist.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}
+        >
+          <h3 className={`text-xl font-bold mb-2 text-center ${themeClasses.text} flex items-center justify-center gap-2`}>
+            <CheckCircle className="w-5 h-5 text-green-400" />
+            What to Bring
+          </h3>
+          <p className={`text-center text-sm ${themeClasses.textMuted} mb-6`}>Make sure you have these ready</p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {checklistItems.map((item, index) => {
+              const Icon = item.icon;
+              const colorMap: Record<string, { bg: string; text: string; border: string }> = {
+                blue: { bg: 'bg-blue-500/10', text: 'text-blue-400', border: theme === 'dark' ? 'border-blue-500/20' : 'border-blue-200' },
+                green: { bg: 'bg-green-500/10', text: 'text-green-400', border: theme === 'dark' ? 'border-green-500/20' : 'border-green-200' },
+                purple: { bg: 'bg-purple-500/10', text: 'text-purple-400', border: theme === 'dark' ? 'border-purple-500/20' : 'border-purple-200' },
+                amber: { bg: 'bg-amber-500/10', text: 'text-amber-400', border: theme === 'dark' ? 'border-amber-500/20' : 'border-amber-200' },
+              };
+              const c = colorMap[item.color];
+              return (
+                <div
+                  key={index}
+                  className={`flex items-center gap-4 p-4 rounded-2xl border ${c.border} ${themeClasses.eventCard} transition-all duration-500 hover:scale-[1.02] ${checklist.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}
+                  style={{ transitionDelay: checklist.isVisible ? `${index * 100}ms` : '0ms' }}
+                >
+                  <div className={`w-10 h-10 rounded-xl ${c.bg} flex items-center justify-center shrink-0`}>
+                    <Icon className={`w-5 h-5 ${c.text}`} />
+                  </div>
+                  <p className={`text-sm font-medium ${themeClasses.text}`}>{item.text}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Venue Section */}
+        <div
+          ref={venue.ref}
+          className={`relative overflow-hidden rounded-3xl ${themeClasses.card} border p-8 mb-10 transition-all duration-700 ${venue.isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}
+        >
+          <h3 className={`text-xl font-bold mb-6 text-center ${themeClasses.text} flex items-center justify-center gap-2`}>
+            <MapPin className="w-5 h-5 text-red-400" />
+            Venue
+          </h3>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Venue Info */}
+            <div>
+              <h4 className={`text-lg font-semibold ${themeClasses.text} mb-2`}>Biswa Bangla Convention & Exhibition Center</h4>
+              <p className={`text-sm ${themeClasses.textMuted} mb-4`}>
+                Canal Bank Rd, DG Block (Newtown), Action Area I, Newtown, West Bengal 700156
+              </p>
+
+              <div className="space-y-3">
+                <div className={`flex items-center gap-3 p-3 rounded-xl ${themeClasses.eventCard}`}>
+                  <Navigation className={`w-5 h-5 ${theme === 'dark' ? 'text-cyan-400' : 'text-cyan-600'}`} />
+                  <div>
+                    <p className={`text-sm font-medium ${themeClasses.text}`}>From Airport</p>
+                    <p className={`text-xs ${themeClasses.textMuted}`}>~30 min / 10.7 km from NSCBI Airport</p>
+                  </div>
+                </div>
+                <div className={`flex items-center gap-3 p-3 rounded-xl ${themeClasses.eventCard}`}>
+                  <MapPin className={`w-5 h-5 ${theme === 'dark' ? 'text-green-400' : 'text-green-600'}`} />
+                  <div>
+                    <p className={`text-sm font-medium ${themeClasses.text}`}>From Howrah Station</p>
+                    <p className={`text-xs ${themeClasses.textMuted}`}>~45 min / 18 km via EM Bypass</p>
+                  </div>
+                </div>
+              </div>
+
+              <a
+                href="https://maps.google.com/?q=Biswa+Bangla+Convention+Centre+Kolkata"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 mt-5 px-5 py-2.5 bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-sm font-medium rounded-xl hover:opacity-90 transition-all hover:scale-105 active:scale-95 shadow-lg shadow-blue-500/20"
+              >
+                <MapPin className="w-4 h-4" />
+                Open in Google Maps
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            {/* Venue Visual */}
+            <div className={`relative rounded-2xl overflow-hidden ${theme === 'dark' ? 'bg-gradient-to-br from-slate-700/50 to-slate-800/50' : 'bg-gradient-to-br from-gray-100 to-gray-200'} flex items-center justify-center min-h-[200px]`}>
+              <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 via-purple-500/5 to-pink-500/5" />
+              <div className="text-center p-6 relative z-10">
+                <div className={`w-20 h-20 rounded-full ${theme === 'dark' ? 'bg-white/5' : 'bg-gray-200'} flex items-center justify-center mx-auto mb-4`}>
+                  <GraduationCap className={`w-10 h-10 ${theme === 'dark' ? 'text-white/30' : 'text-gray-400'}`} />
+                </div>
+                <p className={`font-semibold ${themeClasses.text}`}>AMASI Convocation 2026</p>
+                <p className={`text-sm ${themeClasses.textMuted} mt-1`}>Kolkata, West Bengal</p>
+                <p className={`text-xs ${themeClasses.textSubtle} mt-2`}>1000+ seating capacity</p>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Footer note */}
-        <p className={`text-center text-sm mt-8 ${themeClasses.textSubtle} ${mounted ? 'animate-fade-in' : 'opacity-0'}`} style={{ animationDelay: '1100ms' }}>
+        <p className={`text-center text-sm mt-8 mb-4 ${themeClasses.textSubtle}`}>
           For any queries, please contact{' '}
           <a
-            href="mailto:convocation@amasi.org"
+            href="mailto:connect@amasi.in"
             className="text-blue-400 hover:text-blue-300 transition-colors hover:underline"
           >
-            convocation@amasi.org
+            connect@amasi.in
           </a>
         </p>
       </div>

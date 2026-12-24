@@ -467,7 +467,7 @@ export default function TrackPage() {
           {/* Graduate Info */}
           {graduate && (
             <>
-              <GlassCard className="p-6 mb-6">
+              <GlassCard className="p-6 mb-6 animate-[fadeInUp_0.4s_ease-out]">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div>
                     <h2 className="text-xl font-bold text-white mb-4">Dr. {graduate.name}</h2>
@@ -555,7 +555,7 @@ export default function TrackPage() {
               </GlassCard>
 
               {/* Shipping Address */}
-              <GlassCard className="p-6 mb-6">
+              <GlassCard className="p-6 mb-6 animate-[fadeInUp_0.4s_ease-out_0.1s_both]">
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-white font-semibold flex items-center gap-2">
                     <MapPin className="w-5 h-5 text-blue-400" />
@@ -654,7 +654,7 @@ export default function TrackPage() {
               </GlassCard>
 
               {/* Download Badge - Always available */}
-              <GlassCard className="p-6 mb-6">
+              <GlassCard className="p-6 mb-6 animate-[fadeInUp_0.4s_ease-out_0.2s_both]">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div className="w-12 h-12 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center">
@@ -678,7 +678,7 @@ export default function TrackPage() {
               </GlassCard>
 
               {/* Timeline */}
-              <GlassCard className="p-6">
+              <GlassCard className="p-6 animate-[fadeInUp_0.4s_ease-out_0.3s_both]">
                 <h3 className="text-white font-semibold mb-6">Journey Timeline</h3>
                 <div className="relative">
                   <div className="absolute left-6 top-0 bottom-0 w-px bg-white/20" />
@@ -739,20 +739,30 @@ export default function TrackPage() {
 
           {/* No Results */}
           {searched && !graduate && !showResults && !error && !loading && (
-            <GlassCard className="p-8 text-center">
-              <Search className="w-16 h-16 text-white/20 mx-auto mb-4" />
+            <GlassCard className="p-10 text-center animate-[fadeInUp_0.4s_ease-out]">
+              <div className="w-20 h-20 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-5">
+                <Search className="w-10 h-10 text-white/20" />
+              </div>
               <h3 className="text-xl font-semibold text-white mb-2">No Results Found</h3>
-              <p className="text-white/60 mb-4">
-                We couldn&apos;t find a certificate matching your search.
+              <p className="text-white/60 mb-6">
+                We couldn&apos;t find a certificate matching &ldquo;{query}&rdquo;
               </p>
-              <div className="text-sm text-white/40 space-y-1">
-                <p>Try searching by:</p>
-                <ul className="text-white/30">
-                  <li>Full or partial name (e.g., &quot;Sanjay&quot;)</li>
-                  <li>Convocation number (e.g., &quot;118AEC1001&quot;)</li>
-                  <li>Mobile number (e.g., &quot;9876543210&quot;)</li>
-                  <li>Email address</li>
-                </ul>
+              <div className="grid grid-cols-2 gap-3 max-w-sm mx-auto text-left">
+                {[
+                  { hint: 'Full or partial name', example: 'Sanjay' },
+                  { hint: 'Convocation number', example: '118AEC1001' },
+                  { hint: 'Mobile number', example: '9876543210' },
+                  { hint: 'Email address', example: 'name@email.com' },
+                ].map((item) => (
+                  <button
+                    key={item.example}
+                    onClick={() => { setQuery(item.example); }}
+                    className="p-3 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl transition-colors text-left"
+                  >
+                    <p className="text-white/50 text-xs">{item.hint}</p>
+                    <p className="text-white/80 text-sm font-mono mt-0.5">{item.example}</p>
+                  </button>
+                ))}
               </div>
             </GlassCard>
           )}

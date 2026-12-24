@@ -64,7 +64,8 @@ export default function CircularProgress({
             strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={offset}
-            className="transition-all duration-700 ease-out"
+            className="transition-all duration-1000 ease-out"
+            style={{ filter: `drop-shadow(0 0 4px ${color}40)` }}
           />
         </svg>
         {/* Center text */}
@@ -104,13 +105,13 @@ export function MiniProgress({
 
   return (
     <div className="flex items-center gap-2">
-      <div className="flex-1 h-2 bg-gray-200 rounded-full overflow-hidden">
+      <div className="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
         <div
-          className="h-full rounded-full transition-all duration-500"
+          className="h-full rounded-full transition-all duration-700 ease-out"
           style={{ width: `${percentage}%`, backgroundColor: color }}
         />
       </div>
-      <span className="text-xs text-gray-500 w-10 text-right">{percentage}%</span>
+      <span className="text-xs text-slate-400 w-10 text-right">{percentage}%</span>
     </div>
   );
 }

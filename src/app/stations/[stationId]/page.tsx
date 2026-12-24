@@ -436,7 +436,7 @@ export default function StationPage() {
       )}
 
       {/* Station Header Card */}
-      <div className="relative mb-8">
+      <div className="relative mb-8 animate-stagger-1">
         <GlassCard className="p-0 overflow-hidden">
           {/* Gradient Background */}
           <div className={`absolute inset-0 bg-gradient-to-br ${colors.gradient} opacity-20`} />
@@ -632,7 +632,7 @@ export default function StationPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-8">
         {/* Scanner Section - Takes 3 columns */}
-        <div className="lg:col-span-3 space-y-6">
+        <div className="lg:col-span-3 space-y-6 animate-stagger-2">
           <GlassCard className={`p-6 ${colors.bg} border-2 border-white/20`}>
             <div className="flex items-center gap-3 mb-4">
               <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${colors.gradient} flex items-center justify-center`}>
@@ -854,7 +854,7 @@ export default function StationPage() {
         </div>
 
         {/* Result Section - Takes 2 columns */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="lg:col-span-2 space-y-6 animate-stagger-3">
           {/* Result Message */}
           {result && (
             <GlassCard
