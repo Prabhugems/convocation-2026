@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendToPrinter, DEFAULT_PRINTER_SETTINGS } from '@/lib/zpl';
+import { sendToPrinter, resolveUSBPrinter, DEFAULT_PRINTER_SETTINGS } from '@/lib/zpl';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 
@@ -121,10 +121,12 @@ export async function GET(request: NextRequest) {
 
     // Send test print if requested
     if (sendTest) {
-      const printerName = targetPrinter || (labelPrinters.length > 0 ? labelPrinters[0].name : null);
-      if (!printerName) {
-        return NextResponse.json({ ...result, testPrint: { success: false, error: 'No label printer found to test' } });
+      // Same selection as real label jobs, unless a printer was requested
+      const selected = await resolveUSBPrinter(targetPrinter || undefined);
+      if (!selected.success) {
+        return NextResponse.json({ ...result, testPrint: selected });
       }
+      const { printerName } = selected;
 
       const testZpl = `^XA
 ^CI28
@@ -138,7 +140,7 @@ export async function GET(request: NextRequest) {
 ^FO30,180^FDIf you see this, ZPL is working!^FS
 ^XZ`;
 
-      const printResult = await sendToPrinter(testZpl, 'USB');
+      const printResult = await sendToPrinter(testZpl, 'USB', undefined, printerName);
       result.testPrint = { ...printResult, printerName };
     }
 

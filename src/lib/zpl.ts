@@ -156,8 +156,7 @@ function pickLabelPrinter(candidates: string[], defaultPrinter: string | null): 
 }
 
 /**
- * Send ZPL to USB-connected printer via CUPS (lp command)
- * Uses raw mode to send ZPL directly without driver processing
+ * Decide which CUPS printer a USB job goes to
  *
  * Printer selection priority:
  *   1. cupsName argument, then CUPS_PRINTER (or CUPS_PRINTER_NAME) env var
@@ -169,10 +168,9 @@ function pickLabelPrinter(candidates: string[], defaultPrinter: string | null): 
  * to whichever printer was last set as default (often a stale network or
  * disconnected device) instead of the printer actually plugged in now.
  */
-async function sendToPrinterUSB(
-  zplCode: string,
+export async function resolveUSBPrinter(
   cupsName?: string
-): Promise<{ success: boolean; error?: string; printerUsed?: string }> {
+): Promise<{ success: true; printerName: string } | { success: false; error: string }> {
   const { exec } = await import('child_process');
 
   const run = (cmd: string) =>
@@ -232,6 +230,23 @@ async function sendToPrinterUSB(
     return { success: false, error: `Invalid CUPS printer name: ${printerName}` };
   }
 
+  return { success: true, printerName };
+}
+
+/**
+ * Send ZPL to USB-connected printer via CUPS (lp command)
+ * Uses raw mode to send ZPL directly without driver processing
+ */
+async function sendToPrinterUSB(
+  zplCode: string,
+  cupsName?: string
+): Promise<{ success: boolean; error?: string; printerUsed?: string }> {
+  const selected = await resolveUSBPrinter(cupsName);
+  if (!selected.success) return selected;
+
+  const { printerName } = selected;
+  const { exec } = await import('child_process');
+
   console.log(`[Print USB] Sending ZPL to CUPS printer: ${printerName}`);
 
   return new Promise((resolve) => {
@@ -257,17 +272,19 @@ async function sendToPrinterUSB(
 
 /**
  * Send ZPL to printer via TCP or USB
- * Set printerIP to "USB" to print via USB-connected printer (CUPS)
+ * Set printerIP to "USB" to print via USB-connected printer (CUPS);
+ * cupsName optionally names the CUPS printer to use in that mode
  * Returns success/error status
  */
 export async function sendToPrinter(
   zplCode: string,
   printerIP: string,
-  printerPort: number = 9100
-): Promise<{ success: boolean; error?: string }> {
+  printerPort: number = 9100,
+  cupsName?: string
+): Promise<{ success: boolean; error?: string; printerUsed?: string }> {
   // USB mode: send via CUPS lp command
   if (printerIP.toUpperCase() === 'USB') {
-    return sendToPrinterUSB(zplCode);
+    return sendToPrinterUSB(zplCode, cupsName);
   }
 
   // Network mode: send via TCP
