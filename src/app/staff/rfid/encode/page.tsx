@@ -904,7 +904,7 @@ export default function RfidEncodePage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Encode Form */}
-          <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-6">
+          <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-6 animate-stagger-1 hover:border-slate-600 transition-all duration-300">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">Link Tag to Certificate</h2>
               <button
@@ -1438,7 +1438,7 @@ export default function RfidEncodePage() {
           </div>
 
           {/* Encoded Tags History */}
-          <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-6">
+          <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-6 animate-stagger-2 hover:border-slate-600 transition-all duration-300">
             <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
               <Package className="w-5 h-5 text-green-400" />
               Session History

@@ -817,9 +817,9 @@ export default function RfidScanPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left: Configuration */}
-          <div className="space-y-4">
+          <div className="space-y-4 animate-stagger-1">
             {/* Station Selection */}
-            <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-4">
+            <div className="bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50 p-4 hover:border-slate-600 transition-all duration-300">
               <h3 className="text-sm font-semibold text-slate-300 mb-3">Station</h3>
               <div className="space-y-1.5 max-h-[360px] overflow-y-auto">
                 {STATION_OPTIONS.map(opt => (
@@ -855,7 +855,7 @@ export default function RfidScanPage() {
           </div>
 
           {/* Center: Scan Input */}
-          <div className="lg:col-span-2 space-y-4">
+          <div className="lg:col-span-2 space-y-4 animate-stagger-2">
             {/* RFID Reader Connection Banner */}
             {readerStatus === 'checking' && (
               <div className="flex items-center gap-3 px-4 py-3 bg-slate-800/50 backdrop-blur-sm rounded-xl border border-slate-700/50">

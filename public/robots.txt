@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /track
+Allow: /faq
+
+Disallow: /admin
+Disallow: /stations
+Disallow: /staff
+Disallow: /api
+Disallow: /print-station
+Disallow: /printer-setup

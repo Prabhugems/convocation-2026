@@ -134,22 +134,45 @@ function sanitizeZPL(text: string): string {
     .slice(0, 100); // Limit length
 }
 
+// Label printer keywords — used to find the right CUPS printer (not HP LaserJet)
+const LABEL_PRINTER_KEYWORDS = ['honeywell', 'zebra', 'barcode', '4barcode', 'zd230', 'zd420', 'pc42', 'tsc', 'godex', 'sato'];
+
+/**
+ * Pick the printer to use from the enabled, USB-connected ones.
+ * Priority: label printer that is the system default > first label printer
+ * by keyword > system default > first available
+ */
+function pickLabelPrinter(candidates: string[], defaultPrinter: string | null): string {
+  const isLabelPrinter = (name: string) =>
+    LABEL_PRINTER_KEYWORDS.some((kw) => name.toLowerCase().includes(kw));
+  const labelPrinters = candidates.filter(isLabelPrinter);
+  const pool = labelPrinters.length > 0 ? labelPrinters : candidates;
+
+  if (labelPrinters.length === 0) {
+    console.log('[Print USB] Warning: no known label printer found among USB printers');
+  }
+
+  return defaultPrinter && pool.includes(defaultPrinter) ? defaultPrinter : pool[0];
+}
+
 /**
  * Send ZPL to USB-connected printer via CUPS (lp command)
  * Uses raw mode to send ZPL directly without driver processing
  *
  * Printer selection priority:
- *   1. CUPS_PRINTER env var (explicit override)
- *   2. System default destination, IF it has a usb:// device URI and is enabled
- *   3. First enabled printer with a usb:// device URI
+ *   1. cupsName argument, then CUPS_PRINTER (or CUPS_PRINTER_NAME) env var
+ *   2. Enabled usb:// label printer (Honeywell, Zebra, etc.), system default first
+ *   3. System default destination, IF it has a usb:// device URI and is enabled
+ *   4. First enabled printer with a usb:// device URI
  *
  * The old logic preferred any system default — which silently sent jobs
  * to whichever printer was last set as default (often a stale network or
  * disconnected device) instead of the printer actually plugged in now.
  */
 async function sendToPrinterUSB(
-  zplCode: string
-): Promise<{ success: boolean; error?: string }> {
+  zplCode: string,
+  cupsName?: string
+): Promise<{ success: boolean; error?: string; printerUsed?: string }> {
   const { exec } = await import('child_process');
 
   const run = (cmd: string) =>
@@ -160,8 +183,9 @@ async function sendToPrinterUSB(
   let printerName = '';
 
   try {
-    if (process.env.CUPS_PRINTER) {
-      printerName = process.env.CUPS_PRINTER;
+    const override = cupsName || process.env.CUPS_PRINTER || process.env.CUPS_PRINTER_NAME;
+    if (override) {
+      printerName = override;
     } else {
       const [lpvOut, lppOut] = await Promise.all([run('lpstat -v'), run('lpstat -p')]);
 
@@ -186,19 +210,16 @@ async function sendToPrinterUSB(
         return { success: false, error: 'No enabled USB printer found in CUPS' };
       }
 
+      let defaultPrinter: string | null = null;
       try {
         const defOut = await run('lpstat -d');
         const m = defOut.match(/system default destination:\s*(\S+)/);
-        if (m && candidates.includes(m[1])) {
-          printerName = m[1];
-        }
+        if (m) defaultPrinter = m[1];
       } catch {
         // no system default — fall through
       }
 
-      if (!printerName) {
-        printerName = candidates[0];
-      }
+      printerName = pickLabelPrinter(candidates, defaultPrinter);
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -219,10 +240,10 @@ async function sendToPrinterUSB(
       (err, stdout) => {
         if (err) {
           console.error(`[Print USB] Error: ${err.message}`);
-          resolve({ success: false, error: `USB print error: ${err.message}` });
+          resolve({ success: false, error: `USB print error (${printerName}): ${err.message}` });
         } else {
           console.log(`[Print USB] Success: ${stdout.trim()}`);
-          resolve({ success: true });
+          resolve({ success: true, printerUsed: printerName });
         }
       }
     );

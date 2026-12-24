@@ -60,9 +60,9 @@ export default function RfidGuidePage() {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8">
           <Link
             href="/staff/rfid/encode"
-            className="flex items-center gap-3 p-4 bg-blue-500/10 border border-blue-500/30 rounded-xl hover:bg-blue-500/20 transition-colors"
+            className="group flex items-center gap-3 p-4 bg-blue-500/10 border border-blue-500/30 rounded-xl hover:bg-blue-500/20 hover:scale-[1.02] hover:shadow-lg hover:shadow-blue-500/10 transition-all duration-300"
           >
-            <Tag className="w-6 h-6 text-blue-400" />
+            <Tag className="w-6 h-6 text-blue-400 group-hover:scale-110 transition-transform duration-300" />
             <div>
               <p className="font-medium text-blue-300">Encode Tags</p>
               <p className="text-xs text-slate-400">Write & register RFID tags</p>
@@ -70,9 +70,9 @@ export default function RfidGuidePage() {
           </Link>
           <Link
             href="/staff/rfid/scan"
-            className="flex items-center gap-3 p-4 bg-cyan-500/10 border border-cyan-500/30 rounded-xl hover:bg-cyan-500/20 transition-colors"
+            className="group flex items-center gap-3 p-4 bg-cyan-500/10 border border-cyan-500/30 rounded-xl hover:bg-cyan-500/20 hover:scale-[1.02] hover:shadow-lg hover:shadow-cyan-500/10 transition-all duration-300"
           >
-            <ScanLine className="w-6 h-6 text-cyan-400" />
+            <ScanLine className="w-6 h-6 text-cyan-400 group-hover:scale-110 transition-transform duration-300" />
             <div>
               <p className="font-medium text-cyan-300">Scanner</p>
               <p className="text-xs text-slate-400">Scan at stations</p>
@@ -80,9 +80,9 @@ export default function RfidGuidePage() {
           </Link>
           <Link
             href="/staff/rfid/dashboard"
-            className="flex items-center gap-3 p-4 bg-purple-500/10 border border-purple-500/30 rounded-xl hover:bg-purple-500/20 transition-colors"
+            className="group flex items-center gap-3 p-4 bg-purple-500/10 border border-purple-500/30 rounded-xl hover:bg-purple-500/20 hover:scale-[1.02] hover:shadow-lg hover:shadow-purple-500/10 transition-all duration-300"
           >
-            <LayoutDashboard className="w-6 h-6 text-purple-400" />
+            <LayoutDashboard className="w-6 h-6 text-purple-400 group-hover:scale-110 transition-transform duration-300" />
             <div>
               <p className="font-medium text-purple-300">Dashboard</p>
               <p className="text-xs text-slate-400">Monitor & verify tags</p>
@@ -263,7 +263,7 @@ export default function RfidGuidePage() {
 
 function Section({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="mb-8">
+    <div className="mb-8 bg-slate-800/30 rounded-xl border border-slate-700/30 p-5 hover:border-slate-600/50 transition-all duration-300">
       <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
         {icon}
         {title}

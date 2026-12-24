@@ -1,5 +1,6 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { stations } from '@/lib/stations';
 import {
@@ -13,6 +14,7 @@ import {
   MapPin,
   Send,
   ArrowRight,
+  Search,
 } from 'lucide-react';
 
 const iconMap: Record<string, React.ElementType> = {
@@ -41,25 +43,56 @@ const colorSchemes = [
 ];
 
 export default function StationsPage() {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => { setMounted(true); }, []);
+
+  const filteredStations = stations.filter((station) =>
+    !searchQuery || station.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    station.description.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
         {/* Header */}
-        <div className="text-center mb-12">
+        <div className={`text-center mb-8 transition-all duration-500 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
           <h1 className="text-4xl font-bold text-white mb-3">Scan Stations</h1>
           <p className="text-slate-400 text-lg">
             Select a station to start scanning certificates
           </p>
+          <p className="text-slate-500 text-sm mt-2">{stations.length} stations configured</p>
+        </div>
+
+        {/* Search */}
+        <div className={`max-w-md mx-auto mb-10 transition-all duration-500 delay-100 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
+          <div className="relative">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search stations..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-12 pr-4 py-3 bg-slate-800/50 border border-slate-700/50 rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/20 transition-all"
+            />
+          </div>
         </div>
 
         {/* Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {stations.map((station, index) => {
+          {filteredStations.map((station, index) => {
             const Icon = iconMap[station.icon] || Package;
             const colors = colorSchemes[index % colorSchemes.length];
 
+            const originalIndex = stations.indexOf(station);
             return (
-              <Link key={station.id} href={`/stations/${station.id}`}>
+              <Link
+                key={station.id}
+                href={`/stations/${station.id}`}
+                className={`transition-all duration-500 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'}`}
+                style={{ transitionDelay: mounted ? `${200 + originalIndex * 60}ms` : '0ms' }}
+              >
                 <div className="group relative h-full">
                   {/* Card */}
                   <div className="relative h-full bg-slate-800/50 backdrop-blur-sm rounded-2xl overflow-hidden border border-slate-700/50 transition-all duration-500 ease-out group-hover:scale-[1.02] group-hover:shadow-2xl group-hover:shadow-black/30 group-hover:border-slate-600">
@@ -140,6 +173,17 @@ export default function StationsPage() {
             );
           })}
         </div>
+
+        {/* No Results */}
+        {filteredStations.length === 0 && (
+          <div className="text-center py-16">
+            <Search className="w-12 h-12 text-slate-600 mx-auto mb-4" />
+            <p className="text-slate-400 text-lg">No stations matching &ldquo;{searchQuery}&rdquo;</p>
+            <button onClick={() => setSearchQuery('')} className="text-blue-400 hover:text-blue-300 text-sm mt-2">
+              Clear search
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

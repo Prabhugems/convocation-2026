@@ -874,7 +874,7 @@ export default function AdminPage() {
             </div>
 
             {/* Total Progress Mini Card */}
-            <div className="mt-3 p-3 bg-gradient-to-br from-blue-500/10 to-purple-500/10 rounded-xl border border-slate-700/50">
+            <div className="mt-3 p-3 bg-gradient-to-br from-blue-500/10 to-purple-500/10 rounded-xl border border-slate-700/50 animated-gradient-border">
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-[10px] text-slate-400 mb-0.5">Completed</p>
@@ -1061,7 +1061,7 @@ export default function AdminPage() {
                         </div>
                       </div>
                       <p className="text-slate-300 text-xs sm:text-sm font-medium mb-0.5 sm:mb-1">{stat.label}</p>
-                      <p className="text-2xl sm:text-3xl lg:text-4xl font-bold text-white group-hover:scale-105 transition-transform duration-300 origin-left">{stat.value}</p>
+                      <p className="text-2xl sm:text-3xl lg:text-4xl font-bold text-white group-hover:scale-105 transition-transform duration-300 origin-left animate-count-pop" style={{ animationDelay: `${index * 100 + 200}ms` }}>{stat.value}</p>
                     </div>
                   </div>
                 );
@@ -1872,7 +1872,7 @@ export default function AdminPage() {
           onClick={closeGraduateDetail}
         >
           <div
-            className="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl animate-slide-in-right"
+            className="bg-slate-800/95 backdrop-blur-xl border border-slate-700 rounded-2xl w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl shadow-black/40 animate-slide-in-right"
             onClick={e => e.stopPropagation()}
           >
             {/* Header */}

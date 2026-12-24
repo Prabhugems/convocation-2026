@@ -423,8 +423,10 @@ export default function FAQPage() {
 
       {/* FAQ Categories */}
       <div className="space-y-6">
-        {faqData.map((category) => (
-          <CategorySection key={category.id} category={category} searchQuery={searchQuery} />
+        {faqData.map((category, index) => (
+          <div key={category.id} className={`animate-stagger-${Math.min(index + 1, 6)}`}>
+            <CategorySection category={category} searchQuery={searchQuery} />
+          </div>
         ))}
       </div>
 

@@ -11,21 +11,21 @@ interface StatusBadgeProps {
 export default function StatusBadge({ status, label, className = '' }: StatusBadgeProps) {
   const config = {
     completed: {
-      bg: 'bg-green-100',
-      border: 'border-green-200',
-      text: 'text-green-700',
+      bg: 'bg-green-500/15',
+      border: 'border-green-500/30',
+      text: 'text-green-400',
       icon: CheckCircle,
     },
     pending: {
-      bg: 'bg-gray-100',
-      border: 'border-gray-200',
-      text: 'text-gray-600',
+      bg: 'bg-slate-500/15',
+      border: 'border-slate-500/30',
+      text: 'text-slate-400',
       icon: Circle,
     },
     'in-progress': {
-      bg: 'bg-amber-100',
-      border: 'border-amber-200',
-      text: 'text-amber-700',
+      bg: 'bg-amber-500/15',
+      border: 'border-amber-500/30',
+      text: 'text-amber-400',
       icon: Clock,
     },
   };

@@ -57,8 +57,8 @@ export default function PrintStationPage() {
 
       <main className="max-w-4xl mx-auto px-6 py-12">
         {/* Hero Section */}
-        <div className="text-center mb-12">
-          <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center mx-auto mb-6">
+        <div className="text-center mb-12 animate-stagger-1">
+          <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center mx-auto mb-6 shadow-lg shadow-cyan-500/20">
             <Printer className="w-10 h-10 text-white" />
           </div>
           <h1 className="text-4xl font-bold text-white mb-4">
@@ -71,7 +71,7 @@ export default function PrintStationPage() {
         </div>
 
         {/* Download Section */}
-        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8">
+        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8 animate-stagger-2">
           <h2 className="text-2xl font-semibold text-white mb-6 flex items-center gap-3">
             <Download className="w-6 h-6 text-cyan-400" />
             Download
@@ -136,7 +136,7 @@ export default function PrintStationPage() {
         </div>
 
         {/* Setup Instructions */}
-        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8">
+        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8 animate-stagger-3">
           <h2 className="text-2xl font-semibold text-white mb-6 flex items-center gap-3">
             <Settings className="w-6 h-6 text-cyan-400" />
             Setup Instructions
@@ -202,7 +202,7 @@ export default function PrintStationPage() {
         </div>
 
         {/* Requirements */}
-        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8">
+        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8 animate-stagger-4">
           <h2 className="text-2xl font-semibold text-white mb-6 flex items-center gap-3">
             <Monitor className="w-6 h-6 text-cyan-400" />
             Requirements
@@ -254,7 +254,7 @@ export default function PrintStationPage() {
         </div>
 
         {/* Troubleshooting */}
-        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8">
+        <div className="bg-slate-800/50 border border-white/10 rounded-2xl p-8 mb-8 animate-stagger-5">
           <h2 className="text-2xl font-semibold text-white mb-6 flex items-center gap-3">
             <AlertTriangle className="w-6 h-6 text-amber-400" />
             Troubleshooting
@@ -288,7 +288,7 @@ export default function PrintStationPage() {
         </div>
 
         {/* Alternative: Web-based Printing */}
-        <div className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border border-cyan-500/30 rounded-2xl p-8">
+        <div className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border border-cyan-500/30 rounded-2xl p-8 animate-stagger-6">
           <div className="flex items-start gap-4">
             <Info className="w-6 h-6 text-cyan-400 flex-shrink-0 mt-1" />
             <div>
